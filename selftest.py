@@ -1,7 +1,8 @@
 """Offline self-test for Solo Lobby's pure logic.
 
 Runs with no Qt and no Windows calls - version compare, the firewall commands,
-deep-solo length, and the hotkey helpers. Run:  py selftest.py
+the recommended cut length, the problem-report body and images, and the hotkey
+helpers. Run:  py selftest.py
 """
 import sys
 
@@ -54,12 +55,10 @@ def case_firewall_commands():
           sl.fw_rule_name("out") in sl.fw_delete_args("out"), True)
 
 
-def case_deep_solo():
-    print("\nCASE: deep solo length")
-    check("deep adds the extra to the normal cut", sl.deep_seconds(12, 14), 26)
-    check("deep is capped so it cannot freeze the game too long",
-          sl.deep_seconds(40, 14), sl.MAX_DEEP)
-    check("the cap is 45s", sl.MAX_DEEP, 45)
+def case_cut_length():
+    print("\nCASE: cut length")
+    check("12s is the recommended (most stable) cut", sl.RECOMMENDED_SECONDS, 12)
+    check("deep solo is gone", hasattr(sl, "deep_seconds"), False)
 
 
 def case_report_body():
@@ -119,7 +118,7 @@ def case_hotkey_helpers():
 def main():
     print("Solo Lobby - offline self test")
     print("=" * 66)
-    for case in (case_version_compare, case_firewall_commands, case_deep_solo,
+    for case in (case_version_compare, case_firewall_commands, case_cut_length,
                  case_report_body, case_report_images, case_hotkey_helpers):
         case()
     print("\n" + "=" * 66)

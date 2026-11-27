@@ -32,10 +32,17 @@ online.
 > Blocking only **UDP** drops the other players while you stay in the session.
 > That is the fix at the heart of this build.
 
-**Cut length** (6–40 s; **12 s** default): a short cut drops the peers but your
-session survives, so matchmaking backfills it within minutes — that is what
-**Keep me solo** is for. **Deep solo** (a longer cut, ~26 s) outlives the session
-timeout, so the game re-joins into a fresh session.
+### Cut length — 12 s is recommended
+
+**12 seconds is the default and the recommended setting — it is the most stable
+cut.** It is long enough for the other players to time out and drop, and short
+enough that your own Rockstar session survives. The slider goes from 6 to 40 s
+for testing, but changing it is rarely worth it: shorter cuts may not drop
+everyone, and longer ones risk your own session timing out too. If you move it,
+the app shows a **Use 12s** link to put it back.
+
+Matchmaking slowly refills the lobby after any cut. That is what **Keep me solo**
+is for.
 
 The app always un-blocks / un-freezes at the end — and again if you close it
 mid-cycle — so the game is never left stuck or cut off.
@@ -57,7 +64,8 @@ it sits there, so you can leave it in the tray and trigger it from inside the ga
 1. Start **RDR2** and load into **Online** (a public session).
 2. Run **Solo Lobby as administrator** — the network-block method needs it, and
    the build below asks for it automatically.
-3. Once you are in the public session, press **SOLO NOW** (or your hotkey).
+3. Leave the cut length at **12 s** (the recommended default).
+4. Once you are in the public session, press **SOLO NOW** (or your hotkey).
 
 ### Detecting the game
 
@@ -83,14 +91,9 @@ Needs Python 3.12 and PySide6 (`pip install PySide6 pyinstaller`).
 py build.py
 ```
 
-or by hand:
-
-```
-pyinstaller --onefile --windowed --uac-admin --name SoloLobby solo_lobby.py
-```
-
-`py build.py` regenerates the logo (`make_icon.py` → `assets/icon.ico`) and
-bundles it as the .exe icon. `--uac-admin` bakes in the "run as administrator"
+`py build.py` first regenerates the icons from `assets/appicon.png`
+(`make_icon.py` → `assets/icon.ico` for the .exe, `assets/icon.png` for the
+window and tray), then runs PyInstaller with the right flags. `--uac-admin` bakes in the "run as administrator"
 request, so users just click **Yes** on the UAC prompt — no right-click needed.
 The result is one file, `dist\SoloLobby.exe`, which is all you give out.
 
@@ -121,10 +124,15 @@ button.
 ## Report a problem
 
 **Report a problem** (footer) opens a small dialog inside the app. The user types
-what went wrong and presses **SEND**. No browser opens and no account is needed.
+what went wrong, optionally adds **up to 3 screenshots** (**+ Attach image…**, or
+take one with Win+Shift+S and press **Paste screenshot**), and presses **SEND**.
+No browser opens and no account is needed.
+
 The report arrives as a message in the developer's Discord channel, tagged with the
 app version, Windows version, method, admin state, and whether RDR2 was detected.
-Names, file paths, and other personal info are not included.
+Images are re-saved before sending (large ones are scaled down, hidden metadata is
+removed) and renamed `image-1.png` etc. Names, file paths, and other personal info
+are not included.
 
 How it travels:
 
@@ -135,8 +143,8 @@ app  →  Cloudflare relay (relay/worker.js)  →  Discord webhook
 The Discord webhook is a **secret stored only on Cloudflare** (`DISCORD_WEBHOOK`).
 The app ships only the relay's public URL, so the webhook can't be extracted from a
 download. The relay accepts only POSTs carrying the app's header, caps message
-size, allows 5 reports per IP per hour, and blocks @mentions, so it can't be used
-to spam pings.
+and image size, accepts only PNG/JPEG images (3 max), allows 5 reports per IP per
+hour, and blocks @mentions, so it can't be used to spam pings.
 
 To change the webhook: Cloudflare dashboard → Workers & Pages →
 `solo-lobby-report` → Settings → Variables and Secrets → `DISCORD_WEBHOOK`.
@@ -149,7 +157,8 @@ py selftest.py
 ```
 
 Covers the pure logic with no Qt and no Windows calls: version compare, the
-UDP-only firewall arguments, deep-solo length, and the hotkey math. 29 checks.
+UDP-only firewall arguments, the 12 s recommended cut, the problem-report text and
+image upload, and the hotkey math. 44 checks.
 
 ## What it will not do
 

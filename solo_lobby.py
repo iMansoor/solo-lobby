@@ -13,17 +13,17 @@ both ported from the proven Solo Lobby in RDO Companion:
                            "not responding" detection, so freeze mode hides
                            that ghost window on a loop while it runs.
 
-How long solo lasts: a short cut (~12s) drops the peers but your Rockstar
-session survives, so matchmaking backfills it within minutes - hence "Keep
-solo" re-cuts on a timer. A long cut ("Deep solo", ~26s+) outlives the session
-timeout, so the game re-joins into a fresh session.
+Cut length: 12s is the recommended default and the most stable cut. It is
+long enough for the other players to time out and drop, but short enough that
+your own Rockstar session survives. Matchmaking slowly backfills the lobby
+afterwards, which is what "Keep me solo" (re-cut on a timer) is for.
 
 Tools that put you in a solo public session are against Rockstar's Terms of
 Service and can get the account banned - the app says so and does nothing
 without a click.
 
 One file, so it builds to a single small .exe. Pure logic (version compare,
-the firewall arguments, deep-solo length, the hotkey math) sits at the top and
+the firewall arguments, the report body, the hotkey math) sits at the top and
 is covered by selftest.py; the Windows calls and the window follow.
 """
 from __future__ import annotations
@@ -52,7 +52,7 @@ GAME_NAMES = {"rdr2.exe"}          # RDO runs as RDR2.exe too, so this covers bo
 CREATE_NO_WINDOW = 0x08000000
 RULE_OUT = "SoloLobby solo (out)"
 RULE_IN = "SoloLobby solo (in)"
-MAX_DEEP = 45
+RECOMMENDED_SECONDS = 12   # the most stable cut; the default for new users
 EVERY_CHOICES = [1, 2, 3, 5, 10]
 
 BLOCK_HINT = ("Blocks the game's UDP for a moment — the others drop, you "
@@ -161,12 +161,6 @@ def post_report(url: str, content: str, images=None) -> bool:
             return 200 <= resp.status < 300
     except Exception:
         return False
-
-
-def deep_seconds(seconds: int, extra: int = 14) -> int:
-    """Deep solo runs long enough to outlive the session timeout, capped so a
-    stray value cannot freeze the game for most of a minute."""
-    return min(MAX_DEEP, int(seconds) + int(extra))
 
 
 def fw_rule_name(direction: str) -> str:
@@ -630,8 +624,7 @@ def build_app():
             super().__init__()
             s = load_settings()
             self.method = s.get("method", "block")
-            self.seconds = int(s.get("seconds", 12))
-            self.deep_extra = int(s.get("deep_extra", 14))
+            self.seconds = int(s.get("seconds", RECOMMENDED_SECONDS))
             self.keep = bool(s.get("keep", False))
             self.every = int(s.get("every", 2))
             self.game_path = str(s.get("game_path", "") or "")
@@ -676,6 +669,15 @@ def build_app():
                 self._start_auto()
             self._refresh_keep_label()
             self.lbl_status.setText("Ready when you are.")
+            self._fit()
+
+        def _fit(self):
+            """Size the window to its content, so nothing is squeezed. Called at
+            startup and whenever a section appears or disappears."""
+            self.layout().activate()
+            h = self.sizeHint().height()
+            self.setMinimumHeight(h)
+            self.resize(self.width(), h)
 
         # --------------------------------------------------------- layout
         def _header(self, text):
@@ -780,6 +782,20 @@ def build_app():
             drow.addWidget(self.sld, 1)
             drow.addWidget(self.lbl_dur_val)
             root.addLayout(drow)
+
+            rrow = QHBoxLayout()
+            self.lbl_rec = QLabel("")
+            self.lbl_rec.setObjectName("hint")
+            self.btn_rec = QPushButton(f"Use {RECOMMENDED_SECONDS}s")
+            self.btn_rec.setObjectName("link")
+            self.btn_rec.setCursor(Qt.PointingHandCursor)
+            self.btn_rec.clicked.connect(
+                lambda: self.sld.setValue(RECOMMENDED_SECONDS))
+            rrow.addWidget(self.lbl_rec, 1)
+            rrow.addWidget(self.btn_rec, 0)
+            root.addSpacing(4)
+            root.addLayout(rrow)
+            self._refresh_rec()
 
             root.addSpacing(10)
             krow = QHBoxLayout()
@@ -948,7 +964,7 @@ def build_app():
         def _persist(self):
             save_settings({
                 "method": self.method, "seconds": self.seconds,
-                "deep_extra": self.deep_extra, "keep": self.keep, "every": self.every,
+                "keep": self.keep, "every": self.every,
                 "game_path": self.game_path, "hk_key": self.hk_key,
                 "hk_ctrl": self.hk_ctrl, "hk_alt": self.hk_alt, "hk_shift": self.hk_shift,
             })
@@ -965,8 +981,16 @@ def build_app():
         def _dur_changed(self, v):
             self.seconds = int(v)
             self.lbl_dur_val.setText(f"{self.seconds}s")
+            self._refresh_rec()
             self._persist()
             self._sync_buttons()
+
+        def _refresh_rec(self):
+            on_rec = self.seconds == RECOMMENDED_SECONDS
+            self.lbl_rec.setText(
+                "Recommended — the most stable cut." if on_rec
+                else f"{RECOMMENDED_SECONDS}s is recommended — the most stable cut.")
+            self.btn_rec.setVisible(not on_rec)
 
         def _keep_toggled(self, on):
             self.keep = bool(on)
@@ -1061,10 +1085,13 @@ def build_app():
 
         def _refresh_admin(self):
             need = (not is_admin()) and self.method == "block"
+            changed = self.admin_box.isVisibleTo(self) != need
             self.admin_box.setVisible(need)
             if need:
                 self.lbl_admin.setText(
                     "⚠  Run as administrator for the network-block method.")
+            if changed and hasattr(self, "lbl_status"):
+                self._fit()
 
         def _sync_buttons(self):
             if not hasattr(self, "btn_go"):
