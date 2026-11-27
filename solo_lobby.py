@@ -1,0 +1,1398 @@
+"""Solo Lobby - a quiet public session in Red Dead Online.
+
+Acts only on YOUR OWN game, on YOUR OWN PC. Two ways to cut the peer links,
+both ported from the proven Solo Lobby in RDO Companion:
+
+  Network block (default)  Firewall-blocks the game's UDP for a few seconds.
+                           The game keeps running and stays connected to
+                           Rockstar, so the other players time out and drop
+                           while you stay in the session. Needs admin (this
+                           build asks for it).
+  Freeze                   Suspends the game process. No admin needed, but a
+                           suspend long enough to drop peers trips Windows'
+                           "not responding" detection, so freeze mode hides
+                           that ghost window on a loop while it runs.
+
+How long solo lasts: a short cut (~12s) drops the peers but your Rockstar
+session survives, so matchmaking backfills it within minutes - hence "Keep
+solo" re-cuts on a timer. A long cut ("Deep solo", ~26s+) outlives the session
+timeout, so the game re-joins into a fresh session.
+
+Tools that put you in a solo public session are against Rockstar's Terms of
+Service and can get the account banned - the app says so and does nothing
+without a click.
+
+One file, so it builds to a single small .exe. Pure logic (version compare,
+the firewall arguments, deep-solo length, the hotkey math) sits at the top and
+is covered by selftest.py; the Windows calls and the window follow.
+"""
+from __future__ import annotations
+
+import atexit
+import ctypes
+import json
+import os
+import platform
+import re
+import subprocess
+import sys
+import threading
+import time
+import webbrowser
+from ctypes import wintypes
+
+APP_NAME = "Solo Lobby"
+APP_VERSION = "1.0.0"
+
+# A small JSON you host (a GitHub raw file works well):
+#   {"version": "1.2.0", "url": "https://.../releases/latest", "notes": "..."}
+UPDATE_MANIFEST_URL = "https://raw.githubusercontent.com/iMansoor/solo-lobby/main/version.json"
+
+GAME_NAMES = {"rdr2.exe"}          # RDO runs as RDR2.exe too, so this covers both
+CREATE_NO_WINDOW = 0x08000000
+RULE_OUT = "SoloLobby solo (out)"
+RULE_IN = "SoloLobby solo (in)"
+MAX_DEEP = 45
+EVERY_CHOICES = [1, 2, 3, 5, 10]
+
+BLOCK_HINT = ("Blocks the game's UDP for a moment — the others drop, you "
+              "stay connected to Rockstar. Recommended.")
+FREEZE_HINT = ("Suspends the game instead. No admin needed, but it can "
+               "occasionally crash RDR2.")
+TOS_WARNING = ("Solo-session tools break Rockstar's Terms of Service. Your "
+               "account can be suspended or banned. Use at your own risk.")
+
+# "Report a problem" posts to a small relay (relay/worker.js on Cloudflare),
+# which forwards to Discord. The Discord webhook is a secret held only by the
+# relay, so nothing secret ships in this app. This URL is public on purpose: the
+# relay rate-limits, caps size, and blocks @mentions.
+REPORT_URL = "https://solo-lobby-report.sololobby.workers.dev"
+
+
+# --------------------------------------------------------------------------
+# Pure helpers (no side effects) - tested in selftest.py
+# --------------------------------------------------------------------------
+def parse_version(v: str) -> tuple:
+    nums = [int(n) for n in re.findall(r"\d+", v or "")][:3]
+    return tuple(nums + [0] * (3 - len(nums)))
+
+
+def is_newer(current: str, latest: str) -> bool:
+    return parse_version(latest) > parse_version(current)
+
+
+def report_body(description: str, version: str, winver: str, method: str,
+                admin: bool, detected: bool) -> str:
+    """The Discord message a problem report becomes. The free-text part is
+    capped so it cannot blow past Discord's 2000-char limit, and a short tag
+    line carries the version/OS/state - no names, paths, or anything personal."""
+    desc = (description or "").strip()[:1500]
+    tags = (f"v{version} · {winver} · method={method} · "
+            f"{'admin' if admin else 'non-admin'} · "
+            f"RDR2 {'detected' if detected else 'not detected'}")
+    return f"**Solo Lobby — problem report**\n{desc}\n`{tags}`"
+
+
+MAX_IMAGES = 3                     # per report
+MAX_IMAGE_BYTES = 3 * 1024 * 1024  # per image, after re-encoding
+MAX_IMAGE_SIDE = 1920              # longest edge; bigger screenshots are scaled
+
+
+def build_multipart(content: str, images, boundary: str) -> bytes:
+    """A multipart/form-data body: one "content" text field, then one "file"
+    part per image. `images` is a list of (filename, bytes, mime). Pure, so it is
+    tested in selftest.py without touching the network."""
+    crlf = b"\r\n"
+    b = boundary.encode("ascii")
+    out = [b"--" + b, b'Content-Disposition: form-data; name="content"',
+           b"Content-Type: text/plain; charset=utf-8", b"", content.encode("utf-8")]
+    for name, data, mime in images:
+        out += [b"--" + b,
+                f'Content-Disposition: form-data; name="file"; filename="{name}"'.encode("utf-8"),
+                f"Content-Type: {mime}".encode("ascii"), b"", data]
+    out += [b"--" + b + b"--", b""]
+    return crlf.join(out)
+
+
+def encode_image(qimage):
+    """Re-encode an image for a report: scale down huge screenshots and save it
+    fresh, which also strips any metadata (camera/GPS info) the original file
+    carried. PNG for crisp screenshots; JPEG only if the PNG is too big.
+    Returns (bytes, ext, mime), or None if it still will not fit."""
+    from PySide6.QtCore import QBuffer, QByteArray, QIODevice, Qt
+    img = qimage
+    if max(img.width(), img.height()) > MAX_IMAGE_SIDE:
+        img = img.scaled(MAX_IMAGE_SIDE, MAX_IMAGE_SIDE, Qt.KeepAspectRatio,
+                         Qt.SmoothTransformation)
+
+    def save(fmt, quality=-1):
+        ba = QByteArray()
+        buf = QBuffer(ba)
+        buf.open(QIODevice.WriteOnly)
+        img.save(buf, fmt, quality)
+        buf.close()
+        return bytes(ba)
+
+    data = save("PNG")
+    if len(data) <= MAX_IMAGE_BYTES:
+        return data, "png", "image/png"
+    data = save("JPG", 85)
+    if len(data) <= MAX_IMAGE_BYTES:
+        return data, "jpg", "image/jpeg"
+    return None
+
+
+def post_report(url: str, content: str, images=None) -> bool:
+    """POST one report to the relay, with optional images as (name, bytes,
+    mime). True on success (the relay answers 204)."""
+    import urllib.request
+    import uuid
+    try:
+        headers = {"User-Agent": "SoloLobby", "X-SoloLobby": "1"}
+        if images:
+            boundary = "SoloLobby" + uuid.uuid4().hex
+            data = build_multipart(content, images, boundary)
+            headers["Content-Type"] = f"multipart/form-data; boundary={boundary}"
+        else:
+            data = json.dumps({"content": content}).encode("utf-8")
+            headers["Content-Type"] = "application/json"
+        req = urllib.request.Request(url, data=data, headers=headers)
+        with urllib.request.urlopen(req, timeout=40) as resp:
+            return 200 <= resp.status < 300
+    except Exception:
+        return False
+
+
+def deep_seconds(seconds: int, extra: int = 14) -> int:
+    """Deep solo runs long enough to outlive the session timeout, capped so a
+    stray value cannot freeze the game for most of a minute."""
+    return min(MAX_DEEP, int(seconds) + int(extra))
+
+
+def fw_rule_name(direction: str) -> str:
+    return RULE_OUT if direction == "out" else RULE_IN
+
+
+def fw_create_args(exe: str, direction: str) -> str:
+    """netsh arguments to add ONE disabled UDP block rule for the game. UDP is
+    the key: the peer links are UDP, but the keep-alive to Rockstar is not, so
+    blocking only UDP drops the other players without disconnecting you from the
+    server. Created disabled, then switched on for the few seconds of the cut."""
+    return (f'advfirewall firewall add rule name="{fw_rule_name(direction)}" '
+            f'dir={direction} action=block program="{exe}" protocol=UDP enable=no')
+
+
+def fw_enable_args(direction: str, on: bool) -> str:
+    return (f'advfirewall firewall set rule name="{fw_rule_name(direction)}" '
+            f'new enable={"yes" if on else "no"}')
+
+
+def fw_delete_args(direction: str) -> str:
+    return f'advfirewall firewall delete rule name="{fw_rule_name(direction)}"'
+
+
+VK_KEYS = {
+    "F1": 0x70, "F2": 0x71, "F3": 0x72, "F4": 0x73, "F5": 0x74, "F6": 0x75,
+    "F7": 0x76, "F8": 0x77, "F9": 0x78, "F10": 0x79, "F11": 0x7A, "F12": 0x7B,
+    "Insert": 0x2D, "Home": 0x24, "End": 0x23,
+    "Page Up": 0x21, "Page Down": 0x22,
+}
+MOD_ALT, MOD_CONTROL, MOD_SHIFT, MOD_NOREPEAT = 0x0001, 0x0002, 0x0004, 0x4000
+
+
+def hotkey_mods(ctrl: bool, alt: bool, shift: bool) -> int:
+    m = MOD_NOREPEAT
+    if ctrl:
+        m |= MOD_CONTROL
+    if alt:
+        m |= MOD_ALT
+    if shift:
+        m |= MOD_SHIFT
+    return m
+
+
+def hotkey_text(key: str, ctrl: bool, alt: bool, shift: bool) -> str:
+    if not key:
+        return "—"
+    parts = []
+    if ctrl:
+        parts.append("Ctrl")
+    if alt:
+        parts.append("Alt")
+    if shift:
+        parts.append("Shift")
+    parts.append(key)
+    return "+".join(parts)
+
+
+# --------------------------------------------------------------------------
+# Windows plumbing
+# --------------------------------------------------------------------------
+_kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+_ntdll = ctypes.WinDLL("ntdll")
+_user32 = ctypes.WinDLL("user32", use_last_error=True)
+
+TH32CS_SNAPPROCESS = 0x00000002
+PROCESS_SUSPEND_RESUME = 0x0800
+PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+SW_HIDE = 0
+
+
+class PROCESSENTRY32(ctypes.Structure):
+    _fields_ = [
+        ("dwSize", wintypes.DWORD),
+        ("cntUsage", wintypes.DWORD),
+        ("th32ProcessID", wintypes.DWORD),
+        ("th32DefaultHeapID", ctypes.POINTER(ctypes.c_ulong)),
+        ("th32ModuleID", wintypes.DWORD),
+        ("cntThreads", wintypes.DWORD),
+        ("th32ParentProcessID", wintypes.DWORD),
+        ("pcPriClassBase", ctypes.c_long),
+        ("dwFlags", wintypes.DWORD),
+        ("szExeFile", ctypes.c_char * 260),
+    ]
+
+
+def _setup_ctypes() -> None:
+    _kernel32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    _kernel32.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
+    _kernel32.Process32First.argtypes = [wintypes.HANDLE, ctypes.POINTER(PROCESSENTRY32)]
+    _kernel32.Process32Next.argtypes = [wintypes.HANDLE, ctypes.POINTER(PROCESSENTRY32)]
+    _kernel32.OpenProcess.restype = wintypes.HANDLE
+    _kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    _kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    _kernel32.QueryFullProcessImageNameW.argtypes = [
+        wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)]
+    _ntdll.NtSuspendProcess.argtypes = [wintypes.HANDLE]
+    _ntdll.NtSuspendProcess.restype = wintypes.LONG
+    _ntdll.NtResumeProcess.argtypes = [wintypes.HANDLE]
+    _ntdll.NtResumeProcess.restype = wintypes.LONG
+
+
+_setup_ctypes()
+
+
+def _enum_processes():
+    """Yield (pid, lowercase exe name) for every running process."""
+    snap = _kernel32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
+    if not snap or snap == wintypes.HANDLE(-1).value:
+        return
+    entry = PROCESSENTRY32()
+    entry.dwSize = ctypes.sizeof(PROCESSENTRY32)
+    try:
+        if not _kernel32.Process32First(snap, ctypes.byref(entry)):
+            return
+        while True:
+            yield entry.th32ProcessID, entry.szExeFile.decode("latin-1", "ignore").lower()
+            if not _kernel32.Process32Next(snap, ctypes.byref(entry)):
+                break
+    finally:
+        _kernel32.CloseHandle(snap)
+
+
+def process_path(pid: int) -> str:
+    h = _kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+    if not h:
+        return ""
+    try:
+        buf = ctypes.create_unicode_buffer(32768)
+        size = wintypes.DWORD(len(buf))
+        if _kernel32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size)):
+            return buf.value
+        return ""
+    finally:
+        _kernel32.CloseHandle(h)
+
+
+def find_game(manual_path: str = "") -> tuple[int, str]:
+    """(pid, exe path) of the running game, or (0, ""). Matches RDR2.exe (which
+    is both RDR2 and RDO), and also whatever the user picked by hand, so an odd
+    install or launcher name still works once they point at the exe once."""
+    names = set(GAME_NAMES)
+    if manual_path:
+        names.add(os.path.basename(manual_path).lower())
+    for pid, name in _enum_processes():
+        if name in names:
+            return pid, (process_path(pid) or manual_path)
+    return 0, ""
+
+
+# ---- suspend / resume (freeze) + the ghost-window hider
+_SUSPENDED: set[int] = set()
+
+
+def suspend_pid(pid: int) -> int:
+    h = _kernel32.OpenProcess(PROCESS_SUSPEND_RESUME, False, pid)
+    if not h:
+        return -1
+    try:
+        rc = int(_ntdll.NtSuspendProcess(h))
+        if rc == 0:
+            _SUSPENDED.add(pid)
+        return rc
+    finally:
+        _kernel32.CloseHandle(h)
+
+
+def resume_pid(pid: int) -> int:
+    h = _kernel32.OpenProcess(PROCESS_SUSPEND_RESUME, False, pid)
+    if not h:
+        _SUSPENDED.discard(pid)
+        return -1
+    try:
+        rc = int(_ntdll.NtResumeProcess(h))
+        _SUSPENDED.discard(pid)
+        return rc
+    finally:
+        _kernel32.CloseHandle(h)
+
+
+def resume_all() -> None:
+    for pid in list(_SUSPENDED):
+        try:
+            resume_pid(pid)
+        except Exception:
+            pass
+
+
+_ENUM_PROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+
+def hide_ghost_windows() -> None:
+    """Hide the '(Not Responding)' ghost window Windows paints over a suspended
+    app, so freeze mode does not flash one up."""
+    def cb(hwnd, _lparam):
+        buf = ctypes.create_unicode_buffer(64)
+        _user32.GetClassNameW(hwnd, buf, 64)
+        if buf.value == "Ghost" and _user32.IsWindowVisible(hwnd):
+            _user32.ShowWindow(hwnd, SW_HIDE)
+        return True
+    try:
+        _user32.EnumWindows(_ENUM_PROC(cb), 0)
+    except Exception:
+        pass
+
+
+# ---- firewall (network block): UDP only, create disabled, toggle on/off
+def _netsh(args: str) -> int:
+    try:
+        p = subprocess.run(f"netsh {args}", shell=True, capture_output=True,
+                           timeout=12, creationflags=CREATE_NO_WINDOW)
+        return p.returncode
+    except Exception:
+        return -1
+
+
+def firewall_create(exe: str) -> bool:
+    _netsh(fw_delete_args("out"))
+    _netsh(fw_delete_args("in"))
+    a = _netsh(fw_create_args(exe, "out"))
+    b = _netsh(fw_create_args(exe, "in"))
+    return a == 0 and b == 0
+
+
+def firewall_enable(on: bool) -> None:
+    _netsh(fw_enable_args("out", on))
+    _netsh(fw_enable_args("in", on))
+
+
+def firewall_delete() -> None:
+    _netsh(fw_delete_args("out"))
+    _netsh(fw_delete_args("in"))
+
+
+def is_admin() -> bool:
+    try:
+        return bool(ctypes.windll.shell32.IsUserAnAdmin())
+    except Exception:
+        return False
+
+
+def relaunch_as_admin() -> bool:
+    try:
+        if getattr(sys, "frozen", False):
+            exe, params = sys.executable, ""
+        else:
+            exe, params = sys.executable, f'"{os.path.abspath(__file__)}"'
+        rc = ctypes.windll.shell32.ShellExecuteW(None, "runas", exe, params, None, 1)
+        return int(rc) > 32
+    except Exception:
+        return False
+
+
+def resume_all_and_unblock() -> None:
+    resume_all()
+    try:
+        firewall_delete()
+    except Exception:
+        pass
+
+
+atexit.register(resume_all_and_unblock)
+
+
+# --------------------------------------------------------------------------
+# Settings
+# --------------------------------------------------------------------------
+def settings_path() -> str:
+    base = os.environ.get("APPDATA") or os.path.expanduser("~")
+    folder = os.path.join(base, "SoloLobby")
+    try:
+        os.makedirs(folder, exist_ok=True)
+    except Exception:
+        folder = base
+    return os.path.join(folder, "settings.json")
+
+
+def load_settings() -> dict:
+    try:
+        with open(settings_path(), encoding="utf-8") as fh:
+            return json.load(fh)
+    except Exception:
+        return {}
+
+
+def save_settings(data: dict) -> None:
+    try:
+        with open(settings_path(), "w", encoding="utf-8") as fh:
+            json.dump(data, fh, indent=2)
+    except Exception:
+        pass
+
+
+# --------------------------------------------------------------------------
+# Logo - "no other players", the figures in cowboy hats. Drawn in code so the
+# window, the tray and the .exe all share one mark.
+# --------------------------------------------------------------------------
+def draw_badge(size: int):
+    from PySide6.QtCore import QPointF, QRectF, Qt
+    from PySide6.QtGui import (QBrush, QColor, QImage, QPainter, QPainterPath,
+                               QPen)
+    import math
+
+    s = float(size)
+    img = QImage(size, size, QImage.Format_ARGB32)
+    img.fill(Qt.transparent)
+    p = QPainter(img)
+    p.setRenderHint(QPainter.Antialiasing, True)
+    cx, cy = s * 0.5, s * 0.5
+    R = s * 0.43
+
+    def cowboy(fx, fy, h, col):
+        p.setPen(Qt.NoPen)
+        p.setBrush(QBrush(col))
+        p.drawEllipse(QRectF(fx - 1.15 * h, fy + 0.5 * h, 2.3 * h, 2.3 * h))  # torso
+        p.drawEllipse(QPointF(fx, fy), h, h)                                   # head
+        brim_y = fy - 0.82 * h
+        brim = QPainterPath()
+        brim.addRoundedRect(
+            QRectF(fx - 1.7 * h, brim_y - 0.08 * h, 3.4 * h, 0.42 * h),
+            0.21 * h, 0.21 * h)
+        p.drawPath(brim)
+        crown = QPainterPath()
+        crown.addRoundedRect(
+            QRectF(fx - 0.56 * h, brim_y - 1.35 * h, 1.12 * h, 1.4 * h),
+            0.5 * h, 0.42 * h)
+        p.drawPath(crown)
+
+    grey = QColor("#b3b3b3")
+    cowboy(cx, cy - s * 0.045, s * 0.118, grey)
+    cowboy(cx - s * 0.17, cy + s * 0.055, s * 0.103, grey)
+    cowboy(cx + s * 0.17, cy + s * 0.055, s * 0.103, grey)
+
+    red = QColor("#cb0101")
+    w = s * 0.085
+    pen = QPen(red)
+    pen.setWidthF(w)
+    p.setPen(pen)
+    p.setBrush(Qt.NoBrush)
+    p.drawEllipse(QPointF(cx, cy), R, R)
+    d = R - w * 0.5
+    off = d * math.sqrt(0.5)
+    cap = QPen(red)
+    cap.setWidthF(w)
+    cap.setCapStyle(Qt.RoundCap)
+    p.setPen(cap)
+    p.drawLine(QPointF(cx - off, cy - off), QPointF(cx + off, cy + off))
+    p.end()
+    return img
+
+
+def badge_icon(size: int = 256):
+    from PySide6.QtGui import QIcon, QPixmap
+    return QIcon(QPixmap.fromImage(draw_badge(size)))
+
+
+def resource_path(rel: str) -> str:
+    """Path to a bundled file, both in dev and inside the PyInstaller .exe."""
+    base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+    return os.path.join(base, rel)
+
+
+def app_icon():
+    """The real app icon (assets/icon.png, made from appicon.png), falling back
+    to the drawn mark if the file is missing."""
+    from PySide6.QtGui import QIcon
+    p = resource_path(os.path.join("assets", "icon.png"))
+    if os.path.exists(p):
+        ic = QIcon(p)
+        if not ic.isNull():
+            return ic
+    return badge_icon(256)
+
+
+# --------------------------------------------------------------------------
+# The window (dark, Red Dead menu styling, English)
+# --------------------------------------------------------------------------
+def build_app():
+    from PySide6.QtCore import QEvent, Qt, QTimer, Signal
+    from PySide6.QtGui import QAction, QFont, QIcon, QPixmap
+    from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox,
+                                   QComboBox, QFileDialog, QFrame, QHBoxLayout,
+                                   QLabel, QMenu, QPushButton, QSlider,
+                                   QSystemTrayIcon, QVBoxLayout, QWidget)
+    import urllib.request
+
+    WM_HOTKEY = 0x0312
+    HOTKEY_ID = 1
+
+    THEME = """
+        QWidget { background: #060606; color: #c6c6c6;
+                  font-family: 'Segoe UI'; font-size: 13px; }
+        QLabel#title { color: #ededed;
+                  font-family: 'Rockwell','Georgia',serif;
+                  font-size: 27px; font-weight: 800; letter-spacing: 3px; }
+        QFrame#redrule { background: #cb0101; border: none; }
+        QLabel#tos { color: #e9e9e9; font-size: 12px; }
+        QLabel#warn { color: #cb0101; font-size: 12px; }
+        QLabel#hdr { color: #8f8f8f; font-size: 11px; font-weight: 800;
+                  letter-spacing: 3px; }
+        QFrame#hair { background: #1c1c1c; border: none;
+                  max-height: 1px; min-height: 1px; }
+        QLabel#pill { font-size: 13px; font-weight: 700; }
+        QLabel#path { color: #636363; font-size: 11px; }
+        QLabel#value { color: #ededed; font-size: 15px; font-weight: 800;
+                  font-family: 'Rockwell','Georgia',serif; }
+        QLabel#status { color: #a9a9a9; font-size: 13px; }
+        QLabel#keep { color: #7a7a7a; font-size: 12px; }
+        QLabel#hint { color: #7a7a7a; font-size: 11px; }
+        QLabel#ver { color: #555555; font-size: 11px; letter-spacing: 1px; }
+        QPushButton#tab { background: transparent; border: none;
+                  border-bottom: 2px solid transparent; color: #7c7c7c;
+                  padding: 8px 2px; font-size: 13px; font-weight: 700;
+                  letter-spacing: 2px; }
+        QPushButton#tab:hover { color: #dcdcdc; }
+        QPushButton#tab:checked { color: #ffffff; border-bottom: 2px solid #cb0101; }
+        QPushButton#go { background: #b3b3b3; border: none; border-radius: 4px;
+                  color: #0a0a0a; padding: 15px; font-size: 15px; font-weight: 800;
+                  letter-spacing: 3px; }
+        QPushButton#go:hover { background: #c8c8c8; }
+        QPushButton#go:pressed { background: #9a9a9a; }
+        QPushButton#go:disabled { background: #1a1a1a; color: #565656; }
+        QPushButton#send { background: #b3b3b3; border: none; border-radius: 4px;
+                  color: #0a0a0a; padding: 8px 22px; font-size: 12px; font-weight: 800;
+                  letter-spacing: 2px; }
+        QPushButton#send:hover { background: #c8c8c8; }
+        QPushButton#send:pressed { background: #9a9a9a; }
+        QPushButton#link:disabled { color: #4a4a4a; }
+        QPushButton#link { background: transparent; border: none; color: #cb0101;
+                  font-size: 12px; font-weight: 600; }
+        QPushButton#link:hover { color: #e74038; }
+        QComboBox { background: #0e0e0e; border: 1px solid #2a2a2a; border-radius: 4px;
+                  padding: 6px 10px; color: #dcdcdc; min-height: 16px; }
+        QComboBox:hover { border-color: #444444; }
+        QComboBox::drop-down { border: none; width: 20px; }
+        QComboBox QAbstractItemView { background: #0e0e0e; border: 1px solid #2a2a2a;
+                  color: #dcdcdc; outline: none;
+                  selection-background-color: #cb0101; selection-color: #ffffff; }
+        QTextEdit { background: #0e0e0e; border: 1px solid #2a2a2a; border-radius: 4px;
+                  color: #dcdcdc; padding: 8px; font-size: 13px; }
+        QTextEdit:focus { border-color: #cb0101; }
+        QCheckBox { color: #bdbdbd; spacing: 9px; font-size: 13px; }
+        QCheckBox::indicator { width: 17px; height: 17px; border-radius: 3px;
+                  border: 1px solid #333333; background: #0e0e0e; }
+        QCheckBox::indicator:hover { border-color: #555555; }
+        QCheckBox::indicator:checked { background: #cb0101; border-color: #cb0101; }
+        QSlider::groove:horizontal { height: 4px; background: #222222; border-radius: 2px; }
+        QSlider::sub-page:horizontal { background: #cb0101; border-radius: 2px; }
+        QSlider::handle:horizontal { width: 15px; height: 15px; margin: -7px 0;
+                  border-radius: 7px; background: #dcdcdc; border: 1px solid #555555; }
+        QSlider::handle:horizontal:hover { background: #ffffff; }
+    """
+
+    class Window(QWidget):
+        update_ready = Signal(bool, str, str, str)
+        progress = Signal(int, str)        # remaining, verb word
+        finished = Signal(str, str)        # message, level
+        report_sent = Signal(bool)         # a problem report went through (or not)
+
+        def __init__(self):
+            super().__init__()
+            s = load_settings()
+            self.method = s.get("method", "block")
+            self.seconds = int(s.get("seconds", 12))
+            self.deep_extra = int(s.get("deep_extra", 14))
+            self.keep = bool(s.get("keep", False))
+            self.every = int(s.get("every", 2))
+            self.game_path = str(s.get("game_path", "") or "")
+            self.hk_key = s.get("hk_key", "F6")
+            self.hk_ctrl = bool(s.get("hk_ctrl", False))
+            self.hk_alt = bool(s.get("hk_alt", False))
+            self.hk_shift = bool(s.get("hk_shift", False))
+
+            self._busy = False
+            self._cancel = threading.Event()
+            self._rules_for = None
+            self._rules_on = False
+            self._held_pid = None
+            self._update_url = ""
+            self._tray_hinted = False
+            self._icon = app_icon()
+
+            if is_admin():
+                firewall_delete()        # clear any leftover rules from a crash
+
+            self.setWindowTitle(APP_NAME)
+            self.setWindowIcon(self._icon)
+            self.setFixedWidth(456)
+            self.setStyleSheet(THEME)
+            self._build()
+            self._build_tray()
+            self.update_ready.connect(self._on_update_result)
+            self.progress.connect(self._on_progress)
+            self.finished.connect(self._on_finished)
+            self.report_sent.connect(self._on_report_sent)
+
+            self._status_timer = QTimer(self)
+            self._status_timer.timeout.connect(self._refresh_game)
+            self._status_timer.start(2000)
+
+            self._auto = QTimer(self)
+            self._auto.timeout.connect(self._auto_fire)
+
+            self._apply_hotkey()
+            self._refresh_game()
+            if self.keep:
+                self._start_auto()
+            self._refresh_keep_label()
+            self.lbl_status.setText("Ready when you are.")
+
+        # --------------------------------------------------------- layout
+        def _header(self, text):
+            w = QWidget()
+            h = QHBoxLayout(w)
+            h.setContentsMargins(0, 0, 0, 0)
+            h.setSpacing(12)
+            lbl = QLabel(text)
+            lbl.setObjectName("hdr")
+            line = QFrame()
+            line.setObjectName("hair")
+            line.setFixedHeight(1)
+            h.addWidget(lbl, 0)
+            h.addWidget(line, 1)
+            return w
+
+        def _build(self):
+            root = QVBoxLayout(self)
+            root.setContentsMargins(28, 24, 28, 20)
+            root.setSpacing(0)
+
+            title = QLabel("SOLO LOBBY")
+            title.setObjectName("title")
+            root.addWidget(title)
+            root.addSpacing(9)
+            rule = QFrame()
+            rule.setObjectName("redrule")
+            rule.setFixedSize(48, 3)
+            root.addWidget(rule)
+
+            root.addSpacing(18)
+            warn = QLabel("⚠  " + TOS_WARNING)
+            warn.setObjectName("tos")
+            warn.setWordWrap(True)
+            root.addWidget(warn)
+
+            # ---- STATUS
+            root.addSpacing(20)
+            root.addWidget(self._header("STATUS"))
+            root.addSpacing(11)
+            grow = QHBoxLayout()
+            self.lbl_game = QLabel("")
+            self.lbl_game.setObjectName("pill")
+            self.btn_pick = QPushButton("")
+            self.btn_pick.setObjectName("link")
+            self.btn_pick.setCursor(Qt.PointingHandCursor)
+            self.btn_pick.clicked.connect(self._pick_exe)
+            grow.addWidget(self.lbl_game, 1)
+            grow.addWidget(self.btn_pick, 0)
+            root.addLayout(grow)
+            self.lbl_path = QLabel("")
+            self.lbl_path.setObjectName("path")
+            self.lbl_path.setWordWrap(True)
+            root.addSpacing(3)
+            root.addWidget(self.lbl_path)
+
+            # ---- METHOD
+            root.addSpacing(20)
+            root.addWidget(self._header("METHOD"))
+            root.addSpacing(4)
+            tabs = QHBoxLayout()
+            tabs.setSpacing(22)
+            self.btn_block = QPushButton("NETWORK BLOCK")
+            self.btn_freeze = QPushButton("FREEZE")
+            for b in (self.btn_block, self.btn_freeze):
+                b.setObjectName("tab")
+                b.setCheckable(True)
+                b.setCursor(Qt.PointingHandCursor)
+                tabs.addWidget(b, 0)
+            tabs.addStretch(1)
+            grp = QButtonGroup(self)
+            grp.setExclusive(True)
+            grp.addButton(self.btn_block)
+            grp.addButton(self.btn_freeze)
+            self.btn_block.setChecked(self.method == "block")
+            self.btn_freeze.setChecked(self.method != "block")
+            self.btn_block.toggled.connect(self._method_changed)
+            root.addLayout(tabs)
+            self.lbl_hint = QLabel("")
+            self.lbl_hint.setObjectName("hint")
+            self.lbl_hint.setWordWrap(True)
+            root.addSpacing(8)
+            root.addWidget(self.lbl_hint)
+
+            # ---- SETTINGS
+            root.addSpacing(20)
+            root.addWidget(self._header("SETTINGS"))
+            root.addSpacing(12)
+
+            drow = QHBoxLayout()
+            drow.setSpacing(12)
+            lbl_dur = QLabel("Cut length")
+            self.sld = QSlider(Qt.Horizontal)
+            self.sld.setRange(6, 40)
+            self.sld.setValue(self.seconds)
+            self.sld.valueChanged.connect(self._dur_changed)
+            self.lbl_dur_val = QLabel(f"{self.seconds}s")
+            self.lbl_dur_val.setObjectName("value")
+            self.lbl_dur_val.setFixedWidth(42)
+            self.lbl_dur_val.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            drow.addWidget(lbl_dur)
+            drow.addWidget(self.sld, 1)
+            drow.addWidget(self.lbl_dur_val)
+            root.addLayout(drow)
+
+            root.addSpacing(10)
+            krow = QHBoxLayout()
+            krow.setSpacing(10)
+            self.chk_keep = QCheckBox("Keep me solo")
+            self.chk_keep.setChecked(self.keep)
+            self.chk_keep.toggled.connect(self._keep_toggled)
+            self.cmb_every = QComboBox()
+            for mn in EVERY_CHOICES:
+                self.cmb_every.addItem(f"every {mn} min", mn)
+            self.cmb_every.setFixedWidth(128)
+            idx = EVERY_CHOICES.index(self.every) if self.every in EVERY_CHOICES else 1
+            self.cmb_every.setCurrentIndex(idx)
+            self.cmb_every.currentIndexChanged.connect(self._every_changed)
+            krow.addWidget(self.chk_keep, 1)
+            krow.addWidget(self.cmb_every, 0)
+            root.addLayout(krow)
+
+            root.addSpacing(10)
+            hk = QHBoxLayout()
+            hk.setSpacing(8)
+            lbl_hk = QLabel("Hotkey")
+            self.cmb_key = QComboBox()
+            self.cmb_key.addItem("None", "")
+            for k in VK_KEYS:
+                self.cmb_key.addItem(k, k)
+            self._select_key(self.hk_key)
+            self.cmb_key.setFixedWidth(100)
+            self.cmb_key.currentIndexChanged.connect(self._hk_changed)
+            self.chk_ctrl = QCheckBox("Ctrl")
+            self.chk_alt = QCheckBox("Alt")
+            self.chk_shift = QCheckBox("Shift")
+            self.chk_ctrl.setChecked(self.hk_ctrl)
+            self.chk_alt.setChecked(self.hk_alt)
+            self.chk_shift.setChecked(self.hk_shift)
+            for c in (self.chk_ctrl, self.chk_alt, self.chk_shift):
+                c.toggled.connect(self._hk_changed)
+            hk.addWidget(lbl_hk)
+            hk.addStretch(1)
+            hk.addWidget(self.cmb_key)
+            hk.addWidget(self.chk_ctrl)
+            hk.addWidget(self.chk_alt)
+            hk.addWidget(self.chk_shift)
+            root.addLayout(hk)
+
+            # ---- actions
+            root.addSpacing(22)
+            self.btn_go = QPushButton("SOLO NOW")
+            self.btn_go.setObjectName("go")
+            self.btn_go.setCursor(Qt.PointingHandCursor)
+            self.btn_go.clicked.connect(self.fire_normal)
+            root.addWidget(self.btn_go)
+
+            root.addSpacing(12)
+            self.lbl_status = QLabel("")
+            self.lbl_status.setObjectName("status")
+            self.lbl_status.setAlignment(Qt.AlignCenter)
+            root.addWidget(self.lbl_status)
+            self.lbl_keep = QLabel("")
+            self.lbl_keep.setObjectName("keep")
+            self.lbl_keep.setAlignment(Qt.AlignCenter)
+            root.addWidget(self.lbl_keep)
+
+            # ---- admin prompt (hidden when elevated)
+            self.admin_box = QWidget()
+            ab = QHBoxLayout(self.admin_box)
+            ab.setContentsMargins(0, 8, 0, 0)
+            self.lbl_admin = QLabel("")
+            self.lbl_admin.setObjectName("warn")
+            self.lbl_admin.setWordWrap(True)
+            self.btn_admin = QPushButton("Restart as admin")
+            self.btn_admin.setObjectName("link")
+            self.btn_admin.setCursor(Qt.PointingHandCursor)
+            self.btn_admin.clicked.connect(self._do_elevate)
+            ab.addWidget(self.lbl_admin, 1)
+            ab.addWidget(self.btn_admin, 0)
+            root.addWidget(self.admin_box)
+
+            # ---- footer
+            root.addSpacing(16)
+            foot = QHBoxLayout()
+            lbl_ver = QLabel(f"v{APP_VERSION}")
+            lbl_ver.setObjectName("ver")
+            self.btn_report = QPushButton("Report a problem")
+            self.btn_report.setObjectName("link")
+            self.btn_report.setCursor(Qt.PointingHandCursor)
+            self.btn_report.clicked.connect(self._report_problem)
+            self.btn_upd = QPushButton("Check for updates")
+            self.btn_upd.setObjectName("link")
+            self.btn_upd.setCursor(Qt.PointingHandCursor)
+            self.btn_upd.clicked.connect(self._check_updates)
+            foot.addWidget(lbl_ver, 0, Qt.AlignVCenter)
+            foot.addStretch(1)
+            foot.addWidget(self.btn_report, 0, Qt.AlignVCenter)
+            foot.addSpacing(16)
+            foot.addWidget(self.btn_upd, 0, Qt.AlignVCenter)
+            root.addLayout(foot)
+
+            self._method_hint()
+
+        # ----------------------------------------------------------- tray
+        def _build_tray(self):
+            self._tray = None
+            if not QSystemTrayIcon.isSystemTrayAvailable():
+                return
+            self._tray = QSystemTrayIcon(self._icon, self)
+            self._tray.setToolTip(f"{APP_NAME} — solo public session")
+            menu = QMenu()
+            act_show = QAction("Show window", self)
+            act_show.triggered.connect(self._show_window)
+            act_go = QAction("Solo Now", self)
+            act_go.triggered.connect(self.fire_normal)
+            self.act_keep = QAction("Keep me solo", self)
+            self.act_keep.setCheckable(True)
+            self.act_keep.setChecked(self.keep)
+            self.act_keep.triggered.connect(lambda c: self.chk_keep.setChecked(bool(c)))
+            act_quit = QAction("Quit", self)
+            act_quit.triggered.connect(self._quit)
+            for a in (act_show, act_go, self.act_keep):
+                menu.addAction(a)
+            menu.addSeparator()
+            menu.addAction(act_quit)
+            self._tray.setContextMenu(menu)
+            self._tray.activated.connect(self._tray_activated)
+            self._tray.show()
+
+        def _tray_activated(self, reason):
+            if reason in (QSystemTrayIcon.Trigger, QSystemTrayIcon.DoubleClick):
+                self._show_window()
+
+        def _show_window(self):
+            self.showNormal()
+            self.raise_()
+            self.activateWindow()
+
+        def _hide_to_tray(self):
+            self.hide()
+            if not self._tray_hinted:
+                self._tray.showMessage(
+                    APP_NAME,
+                    "Still running in the tray — your hotkey still works.",
+                    self._icon, 3500)
+                self._tray_hinted = True
+
+        def changeEvent(self, e):
+            if (e.type() == QEvent.WindowStateChange and self.isMinimized()
+                    and getattr(self, "_tray", None) and self._tray.isVisible()):
+                QTimer.singleShot(0, self._hide_to_tray)
+            super().changeEvent(e)
+
+        def _quit(self):
+            try:
+                self._tray.hide()
+            except Exception:
+                pass
+            try:
+                ctypes.windll.user32.UnregisterHotKey(int(self.winId()), HOTKEY_ID)
+            except Exception:
+                pass
+            self._cancel.set()
+            self.rescue()
+            firewall_delete()
+            QApplication.instance().quit()
+
+        # ------------------------------------------------------- settings
+        def _persist(self):
+            save_settings({
+                "method": self.method, "seconds": self.seconds,
+                "deep_extra": self.deep_extra, "keep": self.keep, "every": self.every,
+                "game_path": self.game_path, "hk_key": self.hk_key,
+                "hk_ctrl": self.hk_ctrl, "hk_alt": self.hk_alt, "hk_shift": self.hk_shift,
+            })
+
+        def _method_hint(self):
+            self.lbl_hint.setText(BLOCK_HINT if self.btn_block.isChecked() else FREEZE_HINT)
+
+        def _method_changed(self, _c):
+            self.method = "block" if self.btn_block.isChecked() else "freeze"
+            self._persist()
+            self._method_hint()
+            self._refresh_admin()
+
+        def _dur_changed(self, v):
+            self.seconds = int(v)
+            self.lbl_dur_val.setText(f"{self.seconds}s")
+            self._persist()
+            self._sync_buttons()
+
+        def _keep_toggled(self, on):
+            self.keep = bool(on)
+            self._persist()
+            if self.keep:
+                self._start_auto()
+            else:
+                self._auto.stop()
+            self._refresh_keep_label()
+            if hasattr(self, "act_keep"):
+                self.act_keep.blockSignals(True)
+                self.act_keep.setChecked(self.keep)
+                self.act_keep.blockSignals(False)
+
+        def _every_changed(self, i):
+            self.every = int(self.cmb_every.itemData(i))
+            self._persist()
+            if self.keep:
+                self._start_auto()
+            self._refresh_keep_label()
+
+        def _refresh_keep_label(self):
+            self.lbl_keep.setText(
+                f"Keeping you solo — re-cutting every {self.every} min"
+                if self.keep else "")
+
+        def _select_key(self, key):
+            idx = self.cmb_key.findData(key)
+            self.cmb_key.setCurrentIndex(idx if idx >= 0 else 0)
+
+        def _hk_changed(self, *_):
+            self.hk_key = self.cmb_key.currentData() or ""
+            self.hk_ctrl = self.chk_ctrl.isChecked()
+            self.hk_alt = self.chk_alt.isChecked()
+            self.hk_shift = self.chk_shift.isChecked()
+            self._persist()
+            self._apply_hotkey()
+
+        def _pick_exe(self):
+            path, _ = QFileDialog.getOpenFileName(
+                self, "Select RDR2.exe", "", "RDR2 (RDR2.exe);;Executables (*.exe)")
+            if path:
+                self.game_path = path
+                self._persist()
+                self._refresh_game()
+
+        # --------------------------------------------------------- hotkey
+        def _apply_hotkey(self):
+            try:
+                ctypes.windll.user32.UnregisterHotKey(int(self.winId()), HOTKEY_ID)
+            except Exception:
+                pass
+            if not self.hk_key:
+                return
+            vk = VK_KEYS.get(self.hk_key)
+            if not vk:
+                return
+            mods = hotkey_mods(self.hk_ctrl, self.hk_alt, self.hk_shift)
+            try:
+                ctypes.windll.user32.RegisterHotKey(int(self.winId()), HOTKEY_ID, mods, vk)
+            except Exception:
+                pass
+
+        def nativeEvent(self, eventType, message):
+            if eventType == b"windows_generic_MSG":
+                try:
+                    msg = wintypes.MSG.from_address(int(message))
+                    if msg.message == WM_HOTKEY and msg.wParam == HOTKEY_ID:
+                        self.fire_normal()
+                        return True, 0
+                except Exception:
+                    pass
+            return super().nativeEvent(eventType, message)
+
+        # ------------------------------------------------------ game state
+        def _refresh_game(self):
+            pid, path = find_game(self.game_path)
+            self._pid, self._exe = pid, path
+            on = bool(pid)
+            dot = "#dcdcdc" if on else "#cb0101"
+            text = "RDR2 is running" if on else "RDR2 not detected"
+            self.lbl_game.setText(
+                f'<span style="color:{dot}">●</span>&nbsp;&nbsp;'
+                f'<span style="color:#cfcfcf">{text}</span>')
+            self.btn_pick.setText("Change…" if (path or self.game_path)
+                                  else "Select RDR2.exe…")
+            shown = path or self.game_path
+            self.lbl_path.setText(shown if shown
+                                  else "Can't find the game? Point it at your RDR2.exe.")
+            self._refresh_admin()
+            self._sync_buttons()
+
+        def _refresh_admin(self):
+            need = (not is_admin()) and self.method == "block"
+            self.admin_box.setVisible(need)
+            if need:
+                self.lbl_admin.setText(
+                    "⚠  Run as administrator for the network-block method.")
+
+        def _sync_buttons(self):
+            if not hasattr(self, "btn_go"):
+                return
+            live = bool(getattr(self, "_pid", 0)) and not self._busy
+            self.btn_go.setEnabled(live)
+            if not self._busy:
+                self.btn_go.setText("SOLO NOW" if getattr(self, "_pid", 0)
+                                    else "START RDR2 FIRST")
+
+        def _do_elevate(self):
+            if relaunch_as_admin():
+                self._quit()
+
+        # -------------------------------------------------------- the cut
+        def fire_normal(self):
+            self.fire(self.seconds)
+
+        def fire(self, seconds):
+            if self._busy:
+                return
+            method = self.method if (self.method == "freeze" or is_admin()) else "freeze"
+            pid, exe = find_game(self.game_path)
+            if not pid:
+                self.lbl_status.setText("Start RDR2 first.")
+                return
+            self._busy = True
+            self._cancel.clear()
+            self._sync_buttons()
+            threading.Thread(target=self._run, args=(seconds, method, pid, exe),
+                             daemon=True).start()
+
+        def _run(self, seconds, method, pid, exe):
+            try:
+                if method == "block":
+                    self._do_block(seconds, exe)
+                else:
+                    self._do_freeze(seconds, pid)
+            except Exception as exc:
+                self.finished.emit(f"error: {exc}", "bad")
+            finally:
+                try:
+                    if self._rules_on:
+                        firewall_enable(False)
+                        self._rules_on = False
+                except Exception:
+                    pass
+                self._busy = False
+
+        def _do_block(self, seconds, exe):
+            if not exe:
+                self.finished.emit("Cannot read the game path - try Freeze.", "bad")
+                return
+            if self._rules_for != exe:
+                if not firewall_create(exe):
+                    self.finished.emit("Could not create firewall rules - run as admin.", "bad")
+                    return
+                self._rules_for = exe
+            firewall_enable(True)
+            self._rules_on = True
+            for i in range(seconds, 0, -1):
+                if self._cancel.is_set():
+                    break
+                self.progress.emit(i, "Blocking")
+                time.sleep(1.0)
+            firewall_enable(False)
+            self._rules_on = False
+            self.finished.emit("Done — you should be alone now.", "good")
+
+        def _do_freeze(self, seconds, pid):
+            rc = suspend_pid(pid)
+            if rc != 0:
+                self.finished.emit(f"Suspend failed (0x{rc & 0xFFFFFFFF:08X}).", "bad")
+                return
+            self._held_pid = pid
+            for i in range(seconds, 0, -1):
+                if self._cancel.is_set():
+                    break
+                self.progress.emit(i, "Freezing")
+                for _ in range(5):
+                    hide_ghost_windows()
+                    time.sleep(0.2)
+            rc2 = resume_pid(pid)
+            tries = 0
+            while rc2 != 0 and tries < 40:
+                time.sleep(0.25)
+                rc2 = resume_pid(pid)
+                tries += 1
+            hide_ghost_windows()
+            if rc2 != 0:
+                self.finished.emit("RESUME FAILED - the game may still be frozen.", "bad")
+                return
+            self._held_pid = None
+            self.finished.emit("Done — you should be alone now.", "good")
+
+        def rescue(self):
+            if self._held_pid is not None:
+                resume_pid(self._held_pid)
+                self._held_pid = None
+            if self._rules_on:
+                firewall_enable(False)
+                self._rules_on = False
+
+        def _on_progress(self, remaining, verb):
+            self.lbl_status.setText("")
+            self.btn_go.setText(f"{verb.upper()}…  {remaining}s")
+            self.btn_go.setEnabled(False)
+
+        def _on_finished(self, message, level):
+            self.lbl_status.setText(message)
+            self._sync_buttons()
+
+        # ---------------------------------------------------- keep solo
+        def _start_auto(self):
+            self._auto.start(max(1, self.every) * 60_000)
+
+        def _auto_fire(self):
+            if self._busy:
+                return
+            if find_game(self.game_path)[0]:
+                self.fire(self.seconds)
+
+        # --------------------------------------------------- report a problem
+        def _report_problem(self):
+            from PySide6.QtWidgets import QDialog, QTextEdit
+            if not REPORT_URL:
+                self.lbl_status.setText("Reporting isn't set up in this build.")
+                return
+            dlg = QDialog(self)
+            dlg.setWindowTitle("Report a problem")
+            dlg.setWindowIcon(self._icon)
+            dlg.setStyleSheet(THEME)
+            dlg.setFixedWidth(432)
+            v = QVBoxLayout(dlg)
+            v.setContentsMargins(22, 20, 22, 18)
+            v.setSpacing(12)
+            lbl = QLabel("What went wrong?")
+            lbl.setObjectName("value")
+            v.addWidget(lbl)
+            txt = QTextEdit()
+            txt.setFixedHeight(122)
+            txt.setPlaceholderText("Describe the problem and what you were doing…")
+            v.addWidget(txt)
+
+            # ---- images: pick files, or paste a screenshot from the clipboard
+            images = []                    # (name, bytes, mime)
+            arow = QHBoxLayout()
+            arow.setSpacing(16)
+            btn_attach = QPushButton("+ Attach image…")
+            btn_paste = QPushButton("Paste screenshot")
+            btn_clear = QPushButton("Remove all")
+            for b in (btn_attach, btn_paste, btn_clear):
+                b.setObjectName("link")
+                b.setCursor(Qt.PointingHandCursor)
+            arow.addWidget(btn_attach)
+            arow.addWidget(btn_paste)
+            arow.addStretch(1)
+            arow.addWidget(btn_clear)
+            v.addLayout(arow)
+            lbl_att = QLabel("")
+            lbl_att.setObjectName("hint")
+            lbl_att.setWordWrap(True)
+            v.addWidget(lbl_att)
+
+            def refresh(msg=""):
+                if msg:
+                    lbl_att.setText(msg)
+                elif images:
+                    kb = sum(len(d) for _, d, _ in images) // 1024
+                    lbl_att.setText(f"Attached: {', '.join(n for n, _, _ in images)}"
+                                    f"  ({kb} KB)")
+                else:
+                    lbl_att.setText(f"Optional: up to {MAX_IMAGES} images. Tip: "
+                                    "Win+Shift+S, then Paste screenshot.")
+                btn_clear.setVisible(bool(images))
+                full = len(images) >= MAX_IMAGES
+                btn_attach.setEnabled(not full)
+                btn_paste.setEnabled(not full)
+
+            def add(qimg):
+                if qimg is None or qimg.isNull():
+                    return False
+                if len(images) >= MAX_IMAGES:
+                    refresh(f"You can attach up to {MAX_IMAGES} images.")
+                    return False
+                enc = encode_image(qimg)
+                if not enc:
+                    refresh("That image is too large to send.")
+                    return False
+                data, ext, mime = enc
+                # a neutral name - the original filename could hold personal info
+                images.append((f"image-{len(images) + 1}.{ext}", data, mime))
+                return True
+
+            def on_attach():
+                from PySide6.QtGui import QImage
+                paths, _ = QFileDialog.getOpenFileNames(
+                    dlg, "Attach images", "",
+                    "Images (*.png *.jpg *.jpeg *.bmp *.gif *.webp)")
+                for p in paths[: MAX_IMAGES - len(images)]:
+                    add(QImage(p))
+                refresh()
+
+            def on_paste():
+                img = QApplication.clipboard().image()
+                if img.isNull():
+                    refresh("No image on the clipboard. Take a screenshot first "
+                            "(Win+Shift+S), then press Paste screenshot.")
+                    return
+                add(img)
+                refresh()
+
+            def on_clear():
+                images.clear()
+                refresh()
+
+            btn_attach.clicked.connect(on_attach)
+            btn_paste.clicked.connect(on_paste)
+            btn_clear.clicked.connect(on_clear)
+            refresh()
+
+            hint = QLabel("Your app version and Windows version are attached. "
+                          "No names, paths, or personal info are sent.")
+            hint.setObjectName("hint")
+            hint.setWordWrap(True)
+            v.addWidget(hint)
+            row = QHBoxLayout()
+            row.addStretch(1)
+            cancel = QPushButton("Cancel")
+            cancel.setObjectName("link")
+            cancel.setCursor(Qt.PointingHandCursor)
+            send = QPushButton("SEND")
+            send.setObjectName("send")
+            send.setCursor(Qt.PointingHandCursor)
+            cancel.clicked.connect(dlg.reject)
+            send.clicked.connect(dlg.accept)
+            row.addWidget(cancel)
+            row.addSpacing(10)
+            row.addWidget(send)
+            v.addLayout(row)
+            if dlg.exec() != QDialog.Accepted:
+                return
+            desc = txt.toPlainText().strip()
+            if not desc and not images:
+                return
+            content = report_body(desc or "(no description - see attached image)",
+                                  APP_VERSION, platform.platform(), self.method,
+                                  is_admin(), bool(getattr(self, "_pid", 0)))
+            n = len(images)
+            self.lbl_status.setText(
+                f"Sending report with {n} image{'s' if n != 1 else ''}…" if n
+                else "Sending report…")
+            threading.Thread(target=self._send_report, args=(content, list(images)),
+                             daemon=True).start()
+
+        def _send_report(self, content, images=None):
+            self.report_sent.emit(post_report(REPORT_URL, content, images or None))
+
+        def _on_report_sent(self, ok):
+            self.lbl_status.setText(
+                "Thanks — your report was sent."
+                if ok else "Could not send the report. Try again later.")
+
+        # ------------------------------------------------------- updates
+        def _check_updates(self):
+            if not UPDATE_MANIFEST_URL:
+                self.lbl_status.setText("No update source is set in this build.")
+                return
+            self.lbl_status.setText("Checking…")
+            threading.Thread(target=self._fetch_update, daemon=True).start()
+
+        def _fetch_update(self):
+            try:
+                req = urllib.request.Request(
+                    UPDATE_MANIFEST_URL, headers={"User-Agent": "SoloLobby-Updater"})
+                with urllib.request.urlopen(req, timeout=8) as resp:
+                    data = json.loads(resp.read().decode("utf-8"))
+                latest = str(data.get("version", ""))
+                url = str(data.get("url", ""))
+                self.update_ready.emit(
+                    True, "1" if is_newer(APP_VERSION, latest) else "", latest, url)
+            except Exception:
+                self.update_ready.emit(False, "", "", "")
+
+        def _on_update_result(self, ok, found, version, url):
+            if not ok:
+                self.lbl_status.setText("Could not check for updates.")
+                return
+            if found:
+                self._update_url = url
+                self.lbl_status.setText(f"Update available: {version}")
+                self.btn_upd.setText("Download")
+                try:
+                    self.btn_upd.clicked.disconnect()
+                except Exception:
+                    pass
+                self.btn_upd.clicked.connect(
+                    lambda: webbrowser.open(self._update_url) if self._update_url else None)
+            else:
+                self.lbl_status.setText("You have the latest version.")
+
+        # --------------------------------------------------------- closing
+        def closeEvent(self, event):
+            try:
+                ctypes.windll.user32.UnregisterHotKey(int(self.winId()), HOTKEY_ID)
+            except Exception:
+                pass
+            self._cancel.set()
+            self.rescue()
+            firewall_delete()
+            super().closeEvent(event)
+
+    app = QApplication.instance() or QApplication(sys.argv)
+    app.setApplicationName(APP_NAME)
+    app.setWindowIcon(app_icon())
+    app.setQuitOnLastWindowClosed(True)
+    font = QFont("Segoe UI")
+    font.setPointSize(10)
+    app.setFont(font)
+    win = Window()
+    return app, win
+
+
+def main() -> int:
+    app, win = build_app()
+    win.show()
+    return app.exec()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

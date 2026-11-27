@@ -1,0 +1,15 @@
+# build output
+build/
+dist/
+*.spec
+__pycache__/
+*.pyc
+preview_*.png
+
+# secrets (Discord webhook URL) - NEVER commit; only bundled into the .exe
+secret_config.py
+secret_*.py
+
+# Cloudflare wrangler local cache / dev vars - never commit
+.wrangler/
+.dev.vars

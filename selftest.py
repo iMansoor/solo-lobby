@@ -1,0 +1,136 @@
+"""Offline self-test for Solo Lobby's pure logic.
+
+Runs with no Qt and no Windows calls - version compare, the firewall commands,
+deep-solo length, and the hotkey helpers. Run:  py selftest.py
+"""
+import sys
+
+import solo_lobby as sl
+
+_checks = 0
+_fails = []
+
+
+def check(label, got, want):
+    global _checks
+    _checks += 1
+    ok = got == want
+    print(f"    {'PASS' if ok else 'FAIL'}  {label:<52} got={got!r} want={want!r}")
+    if not ok:
+        _fails.append(label)
+
+
+def case_version_compare():
+    print("\nCASE: version compare")
+    check("plain parse", sl.parse_version("1.2.3"), (1, 2, 3))
+    check("missing parts fill with zero", sl.parse_version("2"), (2, 0, 0))
+    check("a v prefix is ignored", sl.parse_version("v1.4"), (1, 4, 0))
+    check("a suffix is dropped", sl.parse_version("1.2.0-beta"), (1, 2, 0))
+    check("empty is zeroes", sl.parse_version(""), (0, 0, 0))
+    check("a higher patch is newer", sl.is_newer("1.0.0", "1.0.1"), True)
+    check("a higher minor is newer", sl.is_newer("1.0.9", "1.1.0"), True)
+    check("the same version is not newer", sl.is_newer("1.2.3", "1.2.3"), False)
+    check("an older version is not newer", sl.is_newer("2.0.0", "1.9.9"), False)
+
+
+def case_firewall_commands():
+    print("\nCASE: firewall commands (UDP-only)")
+    out = sl.fw_create_args(r"D:\Games\RDR2.exe", "out")
+    inn = sl.fw_create_args(r"D:\Games\RDR2.exe", "in")
+    check("the block is UDP ONLY (keeps the server link alive)",
+          "protocol=UDP" in out, True)
+    check("it is a block rule", "action=block" in out, True)
+    check("it is created disabled, switched on for the cut",
+          "enable=no" in out, True)
+    check("outbound rule says dir=out", "dir=out" in out, True)
+    check("inbound rule says dir=in", "dir=in" in inn, True)
+    check("the exe path is quoted as one argument",
+          'program="D:\\Games\\RDR2.exe"' in out, True)
+    check("enable turns the rule on", "enable=yes" in sl.fw_enable_args("out", True), True)
+    check("disable turns it off", "enable=no" in sl.fw_enable_args("out", False), True)
+    check("out and in have distinct rule names",
+          sl.fw_rule_name("out") != sl.fw_rule_name("in"), True)
+    check("delete targets the rule by name",
+          sl.fw_rule_name("out") in sl.fw_delete_args("out"), True)
+
+
+def case_deep_solo():
+    print("\nCASE: deep solo length")
+    check("deep adds the extra to the normal cut", sl.deep_seconds(12, 14), 26)
+    check("deep is capped so it cannot freeze the game too long",
+          sl.deep_seconds(40, 14), sl.MAX_DEEP)
+    check("the cap is 45s", sl.MAX_DEEP, 45)
+
+
+def case_report_body():
+    print("\nCASE: problem report body")
+    b = sl.report_body("it crashed on block", "1.1.0", "Windows-11", "block", True, True)
+    check("the user's description is included", "it crashed on block" in b, True)
+    check("the version is tagged", "v1.1.0" in b, True)
+    check("the method is tagged", "method=block" in b, True)
+    check("admin state is tagged", "non-admin" not in b, True)
+    check("detection is tagged", "RDR2 detected" in b, True)
+    check("non-admin shows when not admin",
+          "non-admin" in sl.report_body("x", "1", "w", "block", False, True), True)
+    check("not-detected shows when the game is missing",
+          "not detected" in sl.report_body("x", "1", "w", "block", True, False), True)
+    huge = sl.report_body("z" * 5000, "1.1.0", "w", "block", False, False)
+    check("a huge description is capped under Discord's 2000 limit",
+          len(huge) < 2000, True)
+
+
+def case_report_images():
+    print("\nCASE: report with images (multipart body)")
+    imgs = [("image-1.png", b"\x89PNGfake", "image/png"),
+            ("image-2.jpg", b"\xff\xd8fake", "image/jpeg")]
+    body = sl.build_multipart("hello", imgs, "BOUND")
+    check("the text goes in a 'content' field",
+          b'name="content"' in body and b"hello" in body, True)
+    check("each image is its own 'file' part",
+          body.count(b'name="file"'), 2)
+    check("image names are the neutral ones",
+          b'filename="image-1.png"' in body and b'filename="image-2.jpg"' in body, True)
+    check("each part carries its type",
+          b"Content-Type: image/png" in body and b"Content-Type: image/jpeg" in body, True)
+    check("the raw image bytes are inside", b"\x89PNGfake" in body, True)
+    check("the body is properly closed", body.rstrip().endswith(b"--BOUND--"), True)
+    check("text only: no file parts",
+          sl.build_multipart("x", [], "B").count(b'name="file"'), 0)
+    check("at most 3 images per report", sl.MAX_IMAGES, 3)
+
+
+def case_hotkey_helpers():
+    print("\nCASE: hotkey helpers")
+    base = sl.MOD_NOREPEAT
+    check("no modifiers is just no-repeat",
+          sl.hotkey_mods(False, False, False), base)
+    check("ctrl sets the control bit",
+          sl.hotkey_mods(True, False, False), base | sl.MOD_CONTROL)
+    check("all three combine",
+          sl.hotkey_mods(True, True, True),
+          base | sl.MOD_CONTROL | sl.MOD_ALT | sl.MOD_SHIFT)
+    check("a plain key reads back", sl.hotkey_text("F6", False, False, False), "F6")
+    check("modifiers are spelled out",
+          sl.hotkey_text("F6", True, True, False), "Ctrl+Alt+F6")
+    check("no key is an em dash", sl.hotkey_text("", False, False, False), "\u2014")
+    check("F6 maps to its VK", sl.VK_KEYS["F6"], 0x75)
+
+
+def main():
+    print("Solo Lobby - offline self test")
+    print("=" * 66)
+    for case in (case_version_compare, case_firewall_commands, case_deep_solo,
+                 case_report_body, case_report_images, case_hotkey_helpers):
+        case()
+    print("\n" + "=" * 66)
+    if _fails:
+        print(f"{len(_fails)} of {_checks} checks FAILED:")
+        for f in _fails:
+            print("   -", f)
+        return 1
+    print(f"all {_checks} checks passed")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

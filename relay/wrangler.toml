@@ -1,0 +1,7 @@
+# Cloudflare Worker config for the Solo Lobby report relay.
+# Deploy:   npx wrangler deploy
+# Secret:   npx wrangler secret put DISCORD_WEBHOOK   (paste the webhook when asked)
+# The webhook is NEVER written in this file or anywhere in the repo.
+name = "solo-lobby-report"
+main = "worker.js"
+compatibility_date = "2025-06-01"
