@@ -1,5 +1,7 @@
 {
-  "version": "1.1.0",
+  "version": "1.2.0",
   "url": "https://github.com/iMansoor/solo-lobby/releases/latest",
-  "notes": "Fixes a crash when closing the app, adds clearer Freeze tips, and improves the app log."
+  "exe": "https://github.com/iMansoor/solo-lobby/releases/download/v1.2.0/SoloLobby.exe",
+  "sha256": "e23bf0349f4853e521e5c58b0aa539ba941e0fd4e38aa6ecb2178f69ca08fb4b",
+  "notes": "Updates now install inside the app."
 }
