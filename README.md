@@ -36,8 +36,8 @@ every few minutes automatically.
 The app finds the game on its own. If it says the game isn't detected, use
 **Browse** to point it at your `RDR2.exe` once.
 
-Minimizing the app sends it to the system tray, and the hotkey keeps working from
-there.
+The app shows in both the taskbar and the system tray, and the hotkey works even
+while it's minimized.
 
 If the app is force-closed or your PC crashes in the middle of a cut, Red Dead
 Online may not connect properly afterwards. Open Solo Lobby once and it restores
@@ -47,7 +47,11 @@ your connection automatically.
 
 - **Check for updates** tells you when a new version is available.
 - **Report a problem** sends a short report from inside the app, with optional
-  screenshots. It includes the app and Windows version, but no personal details.
+  screenshots. The app's log, app version and Windows version are attached
+  automatically. Names, user folders and the PC name are removed first.
+
+The log lives in `%APPDATA%\SoloLobby\` (`solo_lobby.log`). It records starts,
+cuts and their results, errors, and whether the last session closed normally.
 
 ## Building from source
 

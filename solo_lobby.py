@@ -98,10 +98,27 @@ MAX_IMAGE_BYTES = 3 * 1024 * 1024  # per image, after re-encoding
 MAX_IMAGE_SIDE = 1920              # longest edge; bigger screenshots are scaled
 
 
-def build_multipart(content: str, images, boundary: str) -> bytes:
-    """A multipart/form-data body: one "content" text field, then one "file"
-    part per image. `images` is a list of (filename, bytes, mime). Pure, so it is
-    tested in selftest.py without touching the network."""
+LOG_FILENAME = "solo-lobby-log.txt"   # name of the log attached to reports
+
+
+def scrub(text: str, home: str, user: str, pc: str) -> str:
+    """Blank out anything that identifies the person: their user folder path,
+    Windows username and PC name. Applied to every log line before it is
+    written, and again to the log before it is sent. Pure (tested)."""
+    if home:
+        for form in (home, home.replace("\\", "/")):   # C:\Users\x and C:/Users/x
+            text = re.sub(re.escape(form), "%USERPROFILE%", text, flags=re.I)
+    for name, tag in ((user, "<user>"), (pc, "<pc>")):
+        if name and len(name) >= 3:
+            text = re.sub(r"(?<![A-Za-z0-9])" + re.escape(name) + r"(?![A-Za-z0-9])",
+                          tag, text, flags=re.I)
+    return text
+
+
+def build_multipart(content: str, images, boundary: str, log: bytes = b"") -> bytes:
+    """A multipart/form-data body: one "content" text field, one "file" part per
+    image (`images` is a list of (filename, bytes, mime)), and optionally one
+    "log" text part. Pure, so it is tested without touching the network."""
     crlf = b"\r\n"
     b = boundary.encode("ascii")
     out = [b"--" + b, b'Content-Disposition: form-data; name="content"',
@@ -110,6 +127,10 @@ def build_multipart(content: str, images, boundary: str) -> bytes:
         out += [b"--" + b,
                 f'Content-Disposition: form-data; name="file"; filename="{name}"'.encode("utf-8"),
                 f"Content-Type: {mime}".encode("ascii"), b"", data]
+    if log:
+        out += [b"--" + b,
+                f'Content-Disposition: form-data; name="log"; filename="{LOG_FILENAME}"'.encode("ascii"),
+                b"Content-Type: text/plain; charset=utf-8", b"", log]
     out += [b"--" + b + b"--", b""]
     return crlf.join(out)
 
@@ -142,16 +163,16 @@ def encode_image(qimage):
     return None
 
 
-def post_report(url: str, content: str, images=None) -> bool:
+def post_report(url: str, content: str, images=None, log: bytes = b"") -> bool:
     """POST one report to the relay, with optional images as (name, bytes,
-    mime). True on success (the relay answers 204)."""
+    mime) and the app log. True on success (the relay answers 204)."""
     import urllib.request
     import uuid
     try:
         headers = {"User-Agent": "SoloLobby", "X-SoloLobby": "1"}
-        if images:
+        if images or log:
             boundary = "SoloLobby" + uuid.uuid4().hex
-            data = build_multipart(content, images, boundary)
+            data = build_multipart(content, images or [], boundary, log)
             headers["Content-Type"] = f"multipart/form-data; boundary={boundary}"
         else:
             data = json.dumps({"content": content}).encode("utf-8")
@@ -485,6 +506,132 @@ def save_settings(data: dict) -> None:
 
 
 # --------------------------------------------------------------------------
+# Log catcher
+#
+# solo_lobby.log  - what the app did: start, cuts and their results, errors,
+#                   and any unhandled error (with its traceback). Rotates at
+#                   512 KB, keeping one older file.
+# crash.log       - written by Python's faulthandler if the app dies hard.
+# running.flag    - present while the app runs; if it is still there at the
+#                   next start, the previous session ended abnormally.
+# Every line is scrubbed of the user's folder, username and PC name before it
+# is written. "Report a problem" attaches the recent part automatically.
+# --------------------------------------------------------------------------
+import logging                    # noqa: E402
+import logging.handlers           # noqa: E402
+
+LOG_NAME = "solo_lobby.log"
+CRASH_NAME = "crash.log"
+RUN_FLAG = "running.flag"
+log = logging.getLogger("solo")
+log.addHandler(logging.NullHandler())
+_CRASH_FILE = None
+
+
+def log_dir() -> str:
+    return os.path.dirname(settings_path())
+
+
+def scrub_local(text: str) -> str:
+    return scrub(text, os.path.expanduser("~"), os.environ.get("USERNAME", ""),
+                 os.environ.get("COMPUTERNAME", ""))
+
+
+class _ScrubFormatter(logging.Formatter):
+    def format(self, record):
+        return scrub_local(super().format(record))
+
+
+class _LogStream:
+    """Stand-in for stdout/stderr in the windowed exe (which has none), so any
+    stray output ends up in the log instead of vanishing."""
+    def __init__(self, level):
+        self.level, self.buf = level, ""
+
+    def write(self, s):
+        self.buf += str(s)
+        while "\n" in self.buf:
+            line, self.buf = self.buf.split("\n", 1)
+            if line.strip():
+                log.log(self.level, line.rstrip())
+
+    def flush(self):
+        pass
+
+
+def setup_logging() -> None:
+    global _CRASH_FILE
+    d = log_dir()
+    try:
+        handler = logging.handlers.RotatingFileHandler(
+            os.path.join(d, LOG_NAME), maxBytes=512 * 1024, backupCount=1,
+            encoding="utf-8")
+    except Exception:
+        return                                 # logging must never stop the app
+    handler.setFormatter(_ScrubFormatter("%(asctime)s %(levelname)-7s %(message)s",
+                                         "%Y-%m-%d %H:%M:%S"))
+    log.addHandler(handler)
+    log.setLevel(logging.INFO)
+    log.propagate = False
+
+    flag = os.path.join(d, RUN_FLAG)
+    unclean = os.path.exists(flag)
+    try:
+        open(flag, "w").close()
+    except Exception:
+        pass
+
+    try:
+        crash = os.path.join(d, CRASH_NAME)
+        if os.path.exists(crash) and os.path.getsize(crash) > 256 * 1024:
+            open(crash, "w").close()           # keep it small
+        import faulthandler
+        _CRASH_FILE = open(crash, "a", encoding="utf-8")
+        faulthandler.enable(file=_CRASH_FILE)
+    except Exception:
+        pass
+
+    sys.excepthook = lambda t, v, tb: log.error("unhandled error", exc_info=(t, v, tb))
+    threading.excepthook = lambda a: log.error(
+        "unhandled error in a background task",
+        exc_info=(a.exc_type, a.exc_value, a.exc_traceback))
+    if sys.stderr is None:
+        sys.stderr = _LogStream(logging.WARNING)
+    if sys.stdout is None:
+        sys.stdout = _LogStream(logging.INFO)
+    log.info("start: Solo Lobby v%s | %s | admin=%s",
+             APP_VERSION, platform.platform(), is_admin())
+    if unclean:
+        log.warning("previous session did not close normally "
+                    "(crash, force-close or power loss)")
+
+
+def mark_clean_exit() -> None:
+    try:
+        log.info("exit: closed normally")
+        os.remove(os.path.join(log_dir(), RUN_FLAG))
+    except Exception:
+        pass
+
+
+def log_tail(max_bytes: int = 200_000) -> bytes:
+    """The recent part of the log (plus any crash dump) for a problem report,
+    scrubbed again just in case."""
+    parts = []
+    for name, limit in ((CRASH_NAME, max_bytes // 4), (LOG_NAME, max_bytes)):
+        try:
+            with open(os.path.join(log_dir(), name), "rb") as fh:
+                fh.seek(0, 2)
+                fh.seek(max(0, fh.tell() - limit))
+                data = fh.read().decode("utf-8", "replace")
+        except Exception:
+            continue
+        if data.strip():
+            parts.append(f"===== {name} =====\n{data}")
+    return scrub_local("\n".join(parts)).encode("utf-8")
+
+
+# --------------------------------------------------------------------------
 # Logo - "no other players", the figures in cowboy hats. Drawn in code so the
 # window, the tray and the .exe all share one mark.
 # --------------------------------------------------------------------------
@@ -688,7 +835,6 @@ def build_app():
             self._rules_on = False
             self._held_pid = None
             self._update_url = ""
-            self._tray_hinted = False
             self._icon = app_icon()
 
             if is_admin():
@@ -718,6 +864,10 @@ def build_app():
                 self._start_auto()
             self._refresh_keep_label()
             self.lbl_status.setText(self._hotkey_message(hotkey_ok))
+            log.info("ready: method=%s keep=%s every=%smin hotkey=%s (%s)", self.method,
+                     self.keep, self.every,
+                     hotkey_text(self.hk_key, self.hk_ctrl, self.hk_alt, self.hk_shift),
+                     "ok" if hotkey_ok else "TAKEN by another app")
             self._fit()
 
         def _fit(self):
@@ -949,20 +1099,8 @@ def build_app():
             self.raise_()
             self.activateWindow()
 
-        def _hide_to_tray(self):
-            self.hide()
-            if not self._tray_hinted:
-                self._tray.showMessage(
-                    APP_NAME,
-                    "Still running in the tray. Your hotkey still works.",
-                    self._icon, 3500)
-                self._tray_hinted = True
-
-        def changeEvent(self, e):
-            if (e.type() == QEvent.WindowStateChange and self.isMinimized()
-                    and getattr(self, "_tray", None) and self._tray.isVisible()):
-                QTimer.singleShot(0, self._hide_to_tray)
-            super().changeEvent(e)
+        # Minimizing behaves like any Windows app (stays on the taskbar); the
+        # tray icon is always there as a second way to reach the window.
 
         def _quit(self):
             try:
@@ -976,6 +1114,7 @@ def build_app():
             self._cancel.set()
             self.rescue()
             firewall_delete()
+            mark_clean_exit()
             QApplication.instance().quit()
 
         # ------------------------------------------------------- settings
@@ -995,9 +1134,12 @@ def build_app():
             self._persist()
             self._method_hint()
             self._refresh_admin()
+            log.info("method set to %s", self.method)
 
         def _keep_toggled(self, on):
             self.keep = bool(on)
+            log.info("keep me solo %s (every %s min)", "on" if self.keep else "off",
+                     self.every)
             self._persist()
             if self.keep:
                 self._start_auto()
@@ -1011,6 +1153,7 @@ def build_app():
 
         def _every_changed(self, i):
             self.every = int(self.cmb_every.itemData(i))
+            log.info("keep me solo interval set to %s min", self.every)
             self._persist()
             if self.keep:
                 self._start_auto()
@@ -1031,7 +1174,10 @@ def build_app():
             self.hk_alt = self.chk_alt.isChecked()
             self.hk_shift = self.chk_shift.isChecked()
             self._persist()
-            self.lbl_status.setText(self._hotkey_message(self._apply_hotkey()))
+            hk_ok = self._apply_hotkey()
+            self.lbl_status.setText(self._hotkey_message(hk_ok))
+            log.info("hotkey set to %s (%s)", hotkey_text(self.hk_key, self.hk_ctrl,
+                     self.hk_alt, self.hk_shift), "ok" if hk_ok else "TAKEN by another app")
 
         def _pick_exe(self):
             path, _ = QFileDialog.getOpenFileName(
@@ -1081,6 +1227,9 @@ def build_app():
         # ------------------------------------------------------ game state
         def _refresh_game(self):
             pid, path = find_game(self.game_path)
+            if bool(pid) != getattr(self, "_was_on", None):
+                log.info("game detected: %s" % path if pid else "game not detected")
+                self._was_on = bool(pid)
             self._pid, self._exe = pid, path
             on = bool(pid)
             dot = "#dcdcdc" if on else "#cb0101"
@@ -1132,6 +1281,7 @@ def build_app():
             if not pid:
                 self.lbl_status.setText("Start RDR2 first.")
                 return
+            log.info("cut started: method=%s, %ss", method, seconds)
             self._busy = True
             self._cancel.clear()
             self._sync_buttons()
@@ -1225,6 +1375,7 @@ def build_app():
             # The cut is over by the time this arrives; mark it here too, so the
             # button never stays stuck if this lands before the worker's cleanup.
             self._busy = False
+            (log.info if level == "good" else log.warning)("cut finished: %s", message)
             self.lbl_status.setText(message)
             self._sync_buttons()
 
@@ -1337,8 +1488,9 @@ def build_app():
             btn_clear.clicked.connect(on_clear)
             refresh()
 
-            hint = QLabel("Your app version and Windows version are attached. "
-                          "No names, paths, or personal info are sent.")
+            hint = QLabel("The app log, app version and Windows version are attached "
+                          "automatically. Names, user folders and personal info are "
+                          "removed first.")
             hint.setObjectName("hint")
             hint.setWordWrap(True)
             v.addWidget(hint)
@@ -1372,9 +1524,13 @@ def build_app():
                              daemon=True).start()
 
         def _send_report(self, content, images=None):
-            self.report_sent.emit(post_report(REPORT_URL, content, images or None))
+            log.info("sending problem report (%d image(s) + log)", len(images or []))
+            self.report_sent.emit(
+                post_report(REPORT_URL, content, images or None, log_tail()))
 
         def _on_report_sent(self, ok):
+            (log.info if ok else log.warning)(
+                "problem report %s", "sent" if ok else "could not be sent")
             self.lbl_status.setText(
                 "Thanks, your report was sent."
                 if ok else "Could not send the report. Try again later.")
@@ -1397,10 +1553,14 @@ def build_app():
                 url = str(data.get("url", ""))
                 self.update_ready.emit(
                     True, "1" if is_newer(APP_VERSION, latest) else "", latest, url)
-            except Exception:
+            except Exception as exc:
+                log.warning("update check failed: %s", exc)
                 self.update_ready.emit(False, "", "", "")
 
         def _on_update_result(self, ok, found, version, url):
+            if ok:
+                log.info("update check: latest is %s (%s)", version,
+                         "update available" if found else "up to date")
             if not ok:
                 self.lbl_status.setText("Could not check for updates.")
                 return
@@ -1426,10 +1586,19 @@ def build_app():
             self._cancel.set()
             self.rescue()
             firewall_delete()
+            mark_clean_exit()
             super().closeEvent(event)
 
     app = QApplication.instance() or QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
+
+    # Qt's own warnings (bad stylesheet, missing font, ...) go to the log too.
+    from PySide6.QtCore import QtMsgType, qInstallMessageHandler
+
+    def _qt_message(mode, _context, message):
+        if mode != QtMsgType.QtDebugMsg:
+            log.warning("qt: %s", message)
+    qInstallMessageHandler(_qt_message)
     app.setWindowIcon(app_icon())
     app.setQuitOnLastWindowClosed(True)
     font = QFont("Segoe UI")
@@ -1448,8 +1617,10 @@ def main() -> int:
         QApplication.instance() or QApplication(sys.argv)
         QMessageBox.information(
             None, APP_NAME,
-            "Solo Lobby is already running. Look for it in the system tray.")
+            "Solo Lobby is already running. Look for it in the taskbar or "
+            "the system tray.")
         return 0
+    setup_logging()
     app, win = build_app()
     win.show()
     return app.exec()

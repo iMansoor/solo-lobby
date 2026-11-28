@@ -100,6 +100,31 @@ def case_report_images():
     check("text only: no file parts",
           sl.build_multipart("x", [], "B").count(b'name="file"'), 0)
     check("at most 3 images per report", sl.MAX_IMAGES, 3)
+    withlog = sl.build_multipart("x", [], "B", b"line one\nline two")
+    check("the log goes in its own 'log' part",
+          b'name="log"; filename="solo-lobby-log.txt"' in withlog, True)
+    check("the log is sent as plain text",
+          b"Content-Type: text/plain; charset=utf-8\r\n\r\nline one" in withlog, True)
+    check("no log, no log part", b'name="log"' in sl.build_multipart("x", [], "B"), False)
+
+
+def case_log_scrubbing():
+    print("\nCASE: personal info is removed from the log")
+    home, user, pc = r"C:\Users\Sam", "Sam", "SAMS-PC"
+    line = (r"error in C:\Users\Sam\AppData\Local\Temp\_MEI1\x.py "
+            r"| user Sam on SAMS-PC | game D:\Games\RDR2.exe")
+    out = sl.scrub(line, home, user, pc)
+    check("the user folder becomes %USERPROFILE%", "%USERPROFILE%\\AppData" in out, True)
+    check("the username is removed", "Sam" in out.replace("%USERPROFILE%", ""), False)
+    check("the PC name is removed", "SAMS-PC" in out, False)
+    check("tags show what was removed", "<user>" in out and "<pc>" in out, True)
+    check("non-personal paths are kept", r"D:\Games\RDR2.exe" in out, True)
+    check("forward-slash paths are covered too",
+          sl.scrub("C:/Users/Sam/AppData", home, user, pc), "%USERPROFILE%/AppData")
+    check("matching ignores upper/lower case",
+          "<user>" in sl.scrub("by SAM today", "", "Sam", ""), True)
+    check("a name inside another word is left alone",
+          sl.scrub("Samsung driver", "", "Sam", ""), "Samsung driver")
 
 
 def case_hotkey_helpers():
@@ -123,7 +148,8 @@ def main():
     print("Solo Lobby - offline self test")
     print("=" * 66)
     for case in (case_version_compare, case_firewall_commands, case_cut_length,
-                 case_report_body, case_report_images, case_hotkey_helpers):
+                 case_report_body, case_report_images, case_log_scrubbing,
+                 case_hotkey_helpers):
         case()
     print("\n" + "=" * 66)
     if _fails:

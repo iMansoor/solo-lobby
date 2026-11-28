@@ -4,8 +4,9 @@
 // Discord webhook lives only on Cloudflare as the secret DISCORD_WEBHOOK, so it
 // never ships inside the .exe and cannot be extracted from a download.
 //
-// Accepts either JSON {content} or multipart/form-data with a "content" field
-// and up to MAX_FILES "file" image parts (screenshots).
+// Accepts either JSON {content} or multipart/form-data with a "content" field,
+// up to MAX_FILES "file" image parts (screenshots), and an optional "log" text
+// part (the app log, already scrubbed of personal info by the app).
 //
 // Guards, so the public relay URL is not a free spam cannon:
 //   - POST only, with the app's marker header
@@ -19,6 +20,7 @@ const MAX_FILES = 3;
 const MAX_FILE_BYTES = 4 * 1024 * 1024;      // per image
 const MAX_REQUEST_BYTES = 9 * 1024 * 1024;   // whole report (Discord caps ~10 MB)
 const ALLOWED_TYPES = new Set(["image/png", "image/jpeg"]);
+const MAX_LOG_BYTES = 512 * 1024;            // the app log attached to a report
 const WINDOW_MS = 60 * 60 * 1000;            // one hour
 const MAX_PER_WINDOW = 5;                    // reports per IP per hour
 const hits = new Map();
@@ -41,12 +43,15 @@ export default {
 
     let content = "";
     let files = [];
+    let log = null;
     const type = request.headers.get("Content-Type") || "";
     try {
       if (type.startsWith("multipart/form-data")) {
         const form = await request.formData();
         content = String(form.get("content") || "").trim();
         files = form.getAll("file").filter((f) => typeof f !== "string");
+        const l = form.get("log");
+        if (l && typeof l !== "string") log = l;
       } else {
         const body = await request.json();
         content = typeof body?.content === "string" ? body.content.trim() : "";
@@ -64,6 +69,12 @@ export default {
       }
       total += f.size;
     }
+    if (log) {
+      if (!(log.type || "").startsWith("text/plain") || log.size > MAX_LOG_BYTES) {
+        return reply("Bad log", 400);
+      }
+      total += log.size;
+    }
     if (total > MAX_REQUEST_BYTES) return reply("Report too large", 413);
 
     recent.push(now);
@@ -75,13 +86,14 @@ export default {
     };
 
     let upstream;
-    if (files.length) {
+    if (files.length || log) {
       const out = new FormData();
       out.append("payload_json", JSON.stringify(payload));
       files.forEach((f, i) => {
         const ext = f.type === "image/jpeg" ? "jpg" : "png";
         out.append(`files[${i}]`, f, `image-${i + 1}.${ext}`);
       });
+      if (log) out.append(`files[${files.length}]`, log, "solo-lobby-log.txt");
       upstream = await fetch(env.DISCORD_WEBHOOK, { method: "POST", body: out });
     } else {
       upstream = await fetch(env.DISCORD_WEBHOOK, {
