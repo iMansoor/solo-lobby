@@ -1,5 +1,5 @@
 {
-  "version": "1.0.0",
+  "version": "1.1.0",
   "url": "https://github.com/iMansoor/solo-lobby/releases/latest",
-  "notes": "First release."
+  "notes": "Fixes a crash when closing the app, adds clearer Freeze tips, and improves the app log."
 }

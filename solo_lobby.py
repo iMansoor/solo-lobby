@@ -42,7 +42,7 @@ import webbrowser
 from ctypes import wintypes
 
 APP_NAME = "Solo Lobby"
-APP_VERSION = "1.0.0"
+APP_VERSION = "1.1.0"
 
 # A small JSON you host (a GitHub raw file works well):
 #   {"version": "1.2.0", "url": "https://.../releases/latest", "notes": "..."}
