@@ -1,11 +1,13 @@
 {
-  "version": "1.3.0",
+  "version": "1.4.0",
   "url": "https://github.com/iMansoor/solo-lobby/releases/latest",
-  "exe": "https://github.com/iMansoor/solo-lobby/releases/download/v1.3.0/SoloLobby.exe",
-  "sha256": "2311e9916887331f8c706526c2d4e252f3dcd26c37668e81aacd7f4b1f0721a8",
+  "exe": "https://github.com/iMansoor/solo-lobby/releases/download/v1.4.0/SoloLobby.exe",
+  "sha256": "4960d73eb671845aed542ad974bdb922488da0ff4df015c4ffbff5ddae3d784f",
   "notes": [
-    "A red dot now shows when a new version is out.",
-    "See what's new before you update, right inside the app.",
-    "The app checks for updates on its own."
+    "Closing the window keeps Solo Lobby running in the tray, so your hotkey and Keep me solo keep working.",
+    "Set your Solo Now hotkey by clicking the box and pressing your keys.",
+    "Keep me solo is now one simple choice: Off or every few minutes.",
+    "Report a problem or suggest an idea, each with its own draft.",
+    "Cleaner layout and clearer messages."
   ]
 }
