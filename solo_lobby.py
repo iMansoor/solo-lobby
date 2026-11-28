@@ -1021,11 +1021,16 @@ def build_app():
         QPushButton#go:hover { background: #c8c8c8; }
         QPushButton#go:pressed { background: #9a9a9a; }
         QPushButton#go:disabled { background: #1a1a1a; color: #565656; }
-        QPushButton#send { background: #b3b3b3; border: none; border-radius: 4px;
+        QPushButton#send { background: #b3b3b3; border: 1px solid #b3b3b3; border-radius: 4px;
                   color: #0a0a0a; padding: 6px 22px; font-family: DISPLAY; font-size: 18px;
                   font-weight: normal; letter-spacing: 2px; }
-        QPushButton#send:hover { background: #c8c8c8; }
-        QPushButton#send:pressed { background: #9a9a9a; }
+        QPushButton#send:hover { background: #c8c8c8; border-color: #c8c8c8; }
+        QPushButton#send:pressed { background: #9a9a9a; border-color: #9a9a9a; }
+        QPushButton#sendalt { background: #0e0e0e; border: 1px solid #3a3a3a; border-radius: 4px;
+                  color: #e0e0e0; padding: 6px 22px; font-family: DISPLAY; font-size: 18px;
+                  font-weight: normal; letter-spacing: 2px; }
+        QPushButton#sendalt:hover { border-color: #cb0101; color: #ffffff; }
+        QPushButton#sendalt:pressed { background: #1c1c1c; }
         QPushButton#link:disabled { color: #4a4a4a; }
         QPushButton#link { background: transparent; border: none; color: #cb0101;
                   font-size: 13px; font-weight: 600; }
@@ -1972,8 +1977,8 @@ def build_app():
             v.addSpacing(14)
             buttons = QHBoxLayout()
             buttons.addStretch(1)
-            later = QPushButton("Later")
-            later.setObjectName("link")
+            later = QPushButton("LATER")
+            later.setObjectName("sendalt")
             later.setCursor(Qt.PointingHandCursor)
             go = QPushButton("UPDATE NOW" if self._can_self_update() else "DOWNLOAD")
             go.setObjectName("send")
