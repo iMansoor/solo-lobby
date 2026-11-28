@@ -1829,7 +1829,7 @@ def build_app():
                 firewall_delete()              # never leave the game blocked
                 self._rules_for = None
             self._rules_on = False
-            self.finished.emit("You're in a solo lobby now.", "good")
+            self.finished.emit("You should be in a solo lobby now.", "good")
 
         def _do_freeze(self, seconds, pid):
             rc = suspend_pid(pid)
@@ -1855,7 +1855,7 @@ def build_app():
                 self.finished.emit("RESUME FAILED - the game may still be frozen.", "bad")
                 return
             self._held_pid = None
-            self.finished.emit("You're in a solo lobby now.", "good")
+            self.finished.emit("You should be in a solo lobby now.", "good")
 
         def rescue(self):
             if self._held_pid is not None:
