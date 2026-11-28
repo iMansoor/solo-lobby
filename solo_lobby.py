@@ -1066,7 +1066,7 @@ def build_app():
         QLabel#warn { color: #cb0101; font-size: 13px; }
         QLabel#hdr { color: #ededed; font-family: DISPLAY; font-size: 17px;
                   font-weight: normal; letter-spacing: 3px; }
-        QFrame#hair { background: #cb0101; border: none;
+        QFrame#hair { background: #6e0a0a; border: none;
                   max-height: 1px; min-height: 1px; }
         QLabel#pill { font-size: 14px; font-weight: 700; }
         QLabel#path { color: #6e6e6e; font-size: 12px; }
