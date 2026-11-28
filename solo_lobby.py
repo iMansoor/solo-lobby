@@ -599,45 +599,52 @@ def build_app():
 
     THEME = """
         QWidget { background: #060606; color: #c6c6c6;
-                  font-family: 'Segoe UI'; font-size: 13px; }
+                  font-family: 'Segoe UI'; font-size: 14px; }
         QLabel#title { color: #ededed; font-family: DISPLAY;
-                  font-size: 36px; font-weight: normal; letter-spacing: 3px; }
+                  font-size: 40px; font-weight: normal; letter-spacing: 3px; }
         QFrame#redrule { background: #cb0101; border: none; }
-        QLabel#tos { color: #e9e9e9; font-size: 12px; }
-        QLabel#warn { color: #cb0101; font-size: 12px; }
-        QLabel#hdr { color: #8f8f8f; font-family: DISPLAY; font-size: 15px;
+        QLabel#tos { color: #e9e9e9; font-size: 13px; }
+        QLabel#warn { color: #cb0101; font-size: 13px; }
+        QLabel#hdr { color: #8f8f8f; font-family: DISPLAY; font-size: 17px;
                   font-weight: normal; letter-spacing: 3px; }
         QFrame#hair { background: #1c1c1c; border: none;
                   max-height: 1px; min-height: 1px; }
-        QLabel#pill { font-size: 13px; font-weight: 700; }
-        QLabel#path { color: #636363; font-size: 11px; }
+        QLabel#pill { font-size: 14px; font-weight: 700; }
+        QLabel#path { color: #6e6e6e; font-size: 12px; }
         QLabel#value { color: #ededed; font-family: DISPLAY; font-size: 20px;
                   font-weight: normal; letter-spacing: 2px; }
-        QLabel#status { color: #a9a9a9; font-size: 13px; }
-        QLabel#keep { color: #7a7a7a; font-size: 12px; }
-        QLabel#hint { color: #7a7a7a; font-size: 11px; }
-        QLabel#ver { color: #555555; font-size: 11px; letter-spacing: 1px; }
+        QLabel#status { color: #b5b5b5; font-size: 14px; }
+        QLabel#keep { color: #8a8a8a; font-size: 13px; }
+        QLabel#hint { color: #8a8a8a; font-size: 12px; }
+        QLabel#ver { color: #6a6a6a; font-size: 12px; letter-spacing: 1px; }
         QPushButton#tab { background: transparent; border: none;
                   border-bottom: 2px solid transparent; color: #7c7c7c;
-                  padding: 6px 2px; font-family: DISPLAY; font-size: 19px;
+                  padding: 6px 2px; font-family: DISPLAY; font-size: 21px;
                   font-weight: normal; letter-spacing: 2px; }
         QPushButton#tab:hover { color: #dcdcdc; }
         QPushButton#tab:checked { color: #ffffff; border-bottom: 2px solid #cb0101; }
         QPushButton#go { background: #b3b3b3; border: none; border-radius: 4px;
-                  color: #0a0a0a; padding: 12px; font-family: DISPLAY; font-size: 23px;
+                  color: #0a0a0a; padding: 12px; font-family: DISPLAY; font-size: 25px;
                   font-weight: normal; letter-spacing: 3px; }
         QPushButton#go:hover { background: #c8c8c8; }
         QPushButton#go:pressed { background: #9a9a9a; }
         QPushButton#go:disabled { background: #1a1a1a; color: #565656; }
         QPushButton#send { background: #b3b3b3; border: none; border-radius: 4px;
-                  color: #0a0a0a; padding: 6px 22px; font-family: DISPLAY; font-size: 17px;
+                  color: #0a0a0a; padding: 6px 22px; font-family: DISPLAY; font-size: 18px;
                   font-weight: normal; letter-spacing: 2px; }
         QPushButton#send:hover { background: #c8c8c8; }
         QPushButton#send:pressed { background: #9a9a9a; }
         QPushButton#link:disabled { color: #4a4a4a; }
         QPushButton#link { background: transparent; border: none; color: #cb0101;
-                  font-size: 12px; font-weight: 600; }
+                  font-size: 13px; font-weight: 600; }
         QPushButton#link:hover { color: #e74038; }
+        QPushButton#foot { background: #0e0e0e; border: 1px solid #3a3a3a;
+                  border-radius: 4px; color: #e0e0e0; padding: 9px 10px;
+                  font-family: DISPLAY; font-size: 18px; font-weight: normal;
+                  letter-spacing: 2px; }
+        QPushButton#foot:hover { border-color: #cb0101; color: #ffffff;
+                  background: #141414; }
+        QPushButton#foot:pressed { background: #1c1c1c; }
         QComboBox { background: #0e0e0e; border: 1px solid #2a2a2a; border-radius: 4px;
                   padding: 6px 10px; color: #dcdcdc; min-height: 16px; }
         QComboBox:hover { border-color: #444444; }
@@ -646,9 +653,9 @@ def build_app():
                   color: #dcdcdc; outline: none;
                   selection-background-color: #cb0101; selection-color: #ffffff; }
         QTextEdit { background: #0e0e0e; border: 1px solid #2a2a2a; border-radius: 4px;
-                  color: #dcdcdc; padding: 8px; font-size: 13px; }
+                  color: #dcdcdc; padding: 8px; font-size: 14px; }
         QTextEdit:focus { border-color: #cb0101; }
-        QCheckBox { color: #bdbdbd; spacing: 9px; font-size: 13px; }
+        QCheckBox { color: #c8c8c8; spacing: 9px; font-size: 14px; }
         QCheckBox::indicator { width: 17px; height: 17px; border-radius: 3px;
                   border: 1px solid #333333; background: #0e0e0e; }
         QCheckBox::indicator:hover { border-color: #555555; }
@@ -886,24 +893,30 @@ def build_app():
             root.addWidget(self.admin_box)
 
             # ---- footer
-            root.addSpacing(16)
+            root.addSpacing(18)
+            sep = QFrame()
+            sep.setObjectName("hair")
+            sep.setFixedHeight(1)
+            root.addWidget(sep)
+            root.addSpacing(14)
             foot = QHBoxLayout()
-            lbl_ver = QLabel(f"v{APP_VERSION}")
-            lbl_ver.setObjectName("ver")
+            foot.setSpacing(10)
             self.btn_report = QPushButton("Report a problem")
-            self.btn_report.setObjectName("link")
+            self.btn_report.setObjectName("foot")
             self.btn_report.setCursor(Qt.PointingHandCursor)
             self.btn_report.clicked.connect(self._report_problem)
             self.btn_upd = QPushButton("Check for updates")
-            self.btn_upd.setObjectName("link")
+            self.btn_upd.setObjectName("foot")
             self.btn_upd.setCursor(Qt.PointingHandCursor)
             self.btn_upd.clicked.connect(self._check_updates)
-            foot.addWidget(lbl_ver, 0, Qt.AlignVCenter)
-            foot.addStretch(1)
-            foot.addWidget(self.btn_report, 0, Qt.AlignVCenter)
-            foot.addSpacing(16)
-            foot.addWidget(self.btn_upd, 0, Qt.AlignVCenter)
+            foot.addWidget(self.btn_report, 1)
+            foot.addWidget(self.btn_upd, 1)
             root.addLayout(foot)
+            root.addSpacing(10)
+            lbl_ver = QLabel(f"Version {APP_VERSION}")
+            lbl_ver.setObjectName("ver")
+            lbl_ver.setAlignment(Qt.AlignCenter)
+            root.addWidget(lbl_ver)
 
             self._method_hint()
 
