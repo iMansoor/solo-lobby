@@ -108,6 +108,26 @@ def case_report_images():
     check("no log, no log part", b'name="log"' in sl.build_multipart("x", [], "B"), False)
 
 
+def case_self_update_rules():
+    print("\nCASE: self-update safety rules")
+    rel = "https://github.com/iMansoor/solo-lobby/releases/download/v1.2.0/SoloLobby.exe"
+    check("our own GitHub release download is allowed", sl.exe_url_allowed(rel, False), True)
+    check("any other website is refused",
+          sl.exe_url_allowed("https://evil.example/SoloLobby.exe", False), False)
+    check("another GitHub repo is refused",
+          sl.exe_url_allowed("https://github.com/someone/else/releases/download/v1/SoloLobby.exe",
+                             False), False)
+    check("a local file is refused normally",
+          sl.exe_url_allowed("file:///C:/x/SoloLobby.exe", False), False)
+    check("a local file is allowed only while testing",
+          sl.exe_url_allowed("file:///C:/x/SoloLobby.exe", True), True)
+    check("SoloLobby.exe counts as a copy", sl.is_duplicate_name("SoloLobby.exe"), True)
+    check("SoloLobby (1).exe counts as a copy", sl.is_duplicate_name("SoloLobby (1).exe"), True)
+    check("SoloLobby(2).exe counts as a copy", sl.is_duplicate_name("SoloLobby(2).exe"), True)
+    check("other programs never count", sl.is_duplicate_name("SoloLobbyHelper.exe"), False)
+    check("non-exe files never count", sl.is_duplicate_name("SoloLobby.txt"), False)
+
+
 def case_log_scrubbing():
     print("\nCASE: personal info is removed from the log")
     home, user, pc = r"C:\Users\Sam", "Sam", "SAMS-PC"
@@ -148,7 +168,8 @@ def main():
     print("Solo Lobby - offline self test")
     print("=" * 66)
     for case in (case_version_compare, case_firewall_commands, case_cut_length,
-                 case_report_body, case_report_images, case_log_scrubbing,
+                 case_report_body, case_report_images, case_self_update_rules,
+                 case_log_scrubbing,
                  case_hotkey_helpers):
         case()
     print("\n" + "=" * 66)

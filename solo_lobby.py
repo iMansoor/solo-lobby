@@ -42,7 +42,7 @@ import webbrowser
 from ctypes import wintypes
 
 APP_NAME = "Solo Lobby"
-APP_VERSION = "1.1.0"
+APP_VERSION = "1.2.0"
 
 # A small JSON you host (a GitHub raw file works well):
 #   {"version": "1.2.0", "url": "https://.../releases/latest", "notes": "..."}
@@ -442,6 +442,182 @@ def release_instance_lock() -> None:
         _INSTANCE_MUTEX = None
 
 
+# --------------------------------------------------------------------------
+# Self-update: download the new exe, check its fingerprint, swap it in place
+# of the running one (same path, so pins and shortcuts keep working), restart,
+# and let the new copy delete the old one plus stray duplicates.
+# --------------------------------------------------------------------------
+UPDATE_ARG = "--after-update"          # new copy: "<pid> <pid>" of the old one
+MANIFEST_ARG = "--manifest"            # testing only: use another version.json
+_DUPLICATE_NAME = re.compile(r"^SoloLobby( ?\(\d+\))?\.exe$", re.I)
+
+
+RELEASE_DOWNLOADS = "https://github.com/iMansoor/solo-lobby/releases/download/"
+
+
+def manifest_url() -> str:
+    """The update file to read. Normally the public version.json; a local file
+    can be passed with --manifest for testing an update before publishing."""
+    args = sys.argv[1:]
+    if MANIFEST_ARG in args:
+        i = args.index(MANIFEST_ARG)
+        if i + 1 < len(args) and args[i + 1].lower().startswith("file:///"):
+            return args[i + 1]
+    return UPDATE_MANIFEST_URL
+
+
+def exe_url_allowed(url: str, testing: bool) -> bool:
+    """Updates may only come from this project's own GitHub releases (or a
+    local file while testing with --manifest). Pure, tested."""
+    url = (url or "").strip()
+    if url.startswith(RELEASE_DOWNLOADS) and url.lower().endswith(".exe"):
+        return True
+    return testing and url.lower().startswith("file:///")
+
+
+def is_duplicate_name(name: str) -> bool:
+    """SoloLobby.exe, SoloLobby (1).exe, SoloLobby(2).exe ... (pure, tested)."""
+    return bool(_DUPLICATE_NAME.match(name or ""))
+
+
+def file_description(path: str) -> str:
+    """The FileDescription stored in an exe ("Solo Lobby" for this app), so a
+    file is only ever deleted when it really is Solo Lobby."""
+    import struct
+    try:
+        ver = ctypes.WinDLL("version")
+        size = ver.GetFileVersionInfoSizeW(path, None)
+        if not size:
+            return ""
+        buf = ctypes.create_string_buffer(size)
+        if not ver.GetFileVersionInfoW(path, 0, size, buf):
+            return ""
+        ptr, length = ctypes.c_void_p(), wintypes.UINT()
+        if not ver.VerQueryValueW(buf, r"\VarFileInfo\Translation",
+                                  ctypes.byref(ptr), ctypes.byref(length)):
+            return ""
+        lang, cp = struct.unpack("<HH", ctypes.string_at(ptr, 4))
+        key = rf"\StringFileInfo\{lang:04x}{cp:04x}\FileDescription"
+        if not ver.VerQueryValueW(buf, key, ctypes.byref(ptr), ctypes.byref(length)):
+            return ""
+        return ctypes.wstring_at(ptr, length.value).rstrip("\0")
+    except Exception:
+        return ""
+
+
+def download_verified(url: str, dest: str, sha256: str, progress=None) -> str:
+    """Download `url` to `dest` and check its SHA-256. Returns "" on success or
+    a short reason on failure (and then `dest` is removed)."""
+    import hashlib
+    import urllib.request
+    h = hashlib.sha256()
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "SoloLobby-Updater"})
+        with urllib.request.urlopen(req, timeout=30) as resp, open(dest, "wb") as out:
+            total = int(resp.headers.get("Content-Length") or 0)
+            done = 0
+            while True:
+                chunk = resp.read(256 * 1024)
+                if not chunk:
+                    break
+                out.write(chunk)
+                h.update(chunk)
+                done += len(chunk)
+                if progress and total:
+                    progress(int(done * 100 / total))
+        if h.hexdigest().lower() != (sha256 or "").strip().lower():
+            raise ValueError("the download didn't match its fingerprint")
+        return ""
+    except Exception as exc:
+        try:
+            os.remove(dest)
+        except Exception:
+            pass
+        return str(exc) or "download failed"
+
+
+def swap_in(exe: str, new: str) -> bool:
+    """Put `new` where `exe` is. The running exe is renamed to <exe>.old
+    (Windows allows renaming a running program) and the new file takes its
+    name. On any failure everything is put back as it was."""
+    old = exe + ".old"
+    try:
+        if os.path.exists(old):
+            os.remove(old)
+    except Exception:
+        return False
+    try:
+        os.rename(exe, old)
+    except Exception:
+        return False
+    try:
+        os.rename(new, exe)
+        return True
+    except Exception:
+        try:
+            os.rename(old, exe)                # put the old one back
+        except Exception:
+            pass
+        return False
+
+
+def undo_swap(exe: str) -> None:
+    """If the new copy could not be started, restore the old one."""
+    old = exe + ".old"
+    try:
+        if os.path.exists(old):
+            if os.path.exists(exe):
+                os.remove(exe)
+            os.rename(old, exe)
+    except Exception:
+        pass
+
+
+def wait_for_pids(pids, timeout_ms: int = 15000) -> None:
+    SYNCHRONIZE = 0x00100000
+    _kernel32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    for pid in pids:
+        h = _kernel32.OpenProcess(SYNCHRONIZE, False, pid)
+        if h:
+            _kernel32.WaitForSingleObject(h, timeout_ms)
+            _kernel32.CloseHandle(h)
+
+
+def cleanup_after_update(exe: str) -> list:
+    """Run by the NEW copy after an update: delete the replaced exe (<exe>.old)
+    and any other copies of Solo Lobby in the same folder (SoloLobby (1).exe,
+    ...). Only files that identify themselves as Solo Lobby are touched."""
+    removed = []
+    old = exe + ".old"
+    for _ in range(40):                        # the old copy may still be closing
+        if not os.path.exists(old):
+            break
+        try:
+            os.remove(old)
+            removed.append(os.path.basename(old))
+            break
+        except Exception:
+            time.sleep(0.25)
+    folder = os.path.dirname(exe)
+    me = os.path.normcase(os.path.abspath(exe))
+    try:
+        names = os.listdir(folder)
+    except Exception:
+        names = []
+    for name in names:
+        path = os.path.join(folder, name)
+        if os.path.normcase(os.path.abspath(path)) == me or not is_duplicate_name(name):
+            continue
+        if file_description(path) != APP_NAME:
+            continue
+        try:
+            os.remove(path)
+            removed.append(name)
+        except Exception:
+            pass
+    return removed
+
+
 def firewall_delete() -> None:
     _netsh(fw_delete_args("out"))
     _netsh(fw_delete_args("in"))
@@ -831,6 +1007,8 @@ def build_app():
         progress = Signal(int, str)        # remaining, verb word
         finished = Signal(str, str)        # message, level
         report_sent = Signal(bool)         # a problem report went through (or not)
+        update_progress = Signal(int)      # self-update download, percent
+        update_done = Signal(bool, str)    # self-update swapped in?, reason if not
 
         def __init__(self):
             super().__init__()
@@ -864,6 +1042,11 @@ def build_app():
             self._build()
             self._build_tray()
             self.update_ready.connect(self._on_update_result)
+            self.update_progress.connect(
+                lambda p: self.lbl_status.setText(f"Downloading update… {p}%"))
+            self.update_done.connect(self._on_update_done)
+            self._update_exe = ""
+            self._update_sha = ""
             self.progress.connect(self._on_progress)
             self.finished.connect(self._on_finished)
             self.report_sent.connect(self._on_report_sent)
@@ -1555,7 +1738,7 @@ def build_app():
 
         # ------------------------------------------------------- updates
         def _check_updates(self):
-            if not UPDATE_MANIFEST_URL:
+            if not manifest_url():
                 self.lbl_status.setText("No update source is set in this build.")
                 return
             self.lbl_status.setText("Checking…")
@@ -1564,11 +1747,13 @@ def build_app():
         def _fetch_update(self):
             try:
                 req = urllib.request.Request(
-                    UPDATE_MANIFEST_URL, headers={"User-Agent": "SoloLobby-Updater"})
+                    manifest_url(), headers={"User-Agent": "SoloLobby-Updater"})
                 with urllib.request.urlopen(req, timeout=8) as resp:
                     data = json.loads(resp.read().decode("utf-8"))
                 latest = str(data.get("version", ""))
                 url = str(data.get("url", ""))
+                self._update_exe = str(data.get("exe", "") or "")
+                self._update_sha = str(data.get("sha256", "") or "")
                 self.update_ready.emit(
                     True, "1" if is_newer(APP_VERSION, latest) else "", latest, url)
             except Exception as exc:
@@ -1584,16 +1769,76 @@ def build_app():
                 return
             if found:
                 self._update_url = url
+                self._update_version = version
                 self.lbl_status.setText(f"Update available: {version}")
-                self.btn_upd.setText("Download")
                 try:
                     self.btn_upd.clicked.disconnect()
                 except Exception:
                     pass
-                self.btn_upd.clicked.connect(
-                    lambda: webbrowser.open(self._update_url) if self._update_url else None)
+                # Update in place when this is the real app and the release
+                # lists its exe and fingerprint; otherwise open the page.
+                testing = manifest_url() != UPDATE_MANIFEST_URL
+                if (getattr(sys, "frozen", False) and self._update_sha
+                        and exe_url_allowed(self._update_exe, testing)):
+                    self.btn_upd.setText("Update now")
+                    self.btn_upd.clicked.connect(self._start_self_update)
+                else:
+                    self.btn_upd.setText("Download")
+                    self.btn_upd.clicked.connect(
+                        lambda: webbrowser.open(self._update_url) if self._update_url else None)
             else:
                 self.lbl_status.setText("You have the latest version.")
+
+        def _start_self_update(self):
+            if self._busy:
+                self.lbl_status.setText("Wait for the cut to finish, then update.")
+                return
+            self._busy = True                  # no cuts while updating
+            self._sync_buttons()
+            self.btn_upd.setEnabled(False)
+            log.info("updating to %s", getattr(self, "_update_version", "?"))
+            self.lbl_status.setText("Downloading update… 0%")
+            threading.Thread(target=self._run_self_update, daemon=True).start()
+
+        def _run_self_update(self):
+            exe = sys.executable
+            new = exe + ".new"
+            err = download_verified(self._update_exe, new, self._update_sha,
+                                    self.update_progress.emit)
+            if err:
+                self.update_done.emit(False, err)
+                return
+            if not swap_in(exe, new):
+                try:
+                    os.remove(new)
+                except Exception:
+                    pass
+                self.update_done.emit(False, "couldn't replace the app file")
+                return
+            self.update_done.emit(True, "")
+
+        def _on_update_done(self, ok, reason):
+            exe = sys.executable
+            if ok:
+                # Start the new copy (it waits for this one to close, then
+                # deletes the old file and stray duplicates), then close.
+                release_instance_lock()
+                try:
+                    subprocess.Popen(
+                        [exe, UPDATE_ARG, str(os.getpid()), str(os.getppid())],
+                        close_fds=True, creationflags=0x00000008 | 0x00000200)
+                    log.info("update installed, restarting")
+                    self._quit()
+                    return
+                except Exception as exc:
+                    undo_swap(exe)
+                    already_running()          # stay the single copy
+                    reason = f"couldn't start the new version ({exc})"
+            log.warning("update failed: %s", reason)
+            self._busy = False
+            self._sync_buttons()
+            self.btn_upd.setEnabled(True)
+            self.lbl_status.setText("Update failed, nothing was changed. Try again later.")
 
         # --------------------------------------------------------- closing
         def closeEvent(self, event):
@@ -1631,6 +1876,13 @@ def build_app():
 
 
 def main() -> int:
+    # Started by an update: wait until the old copy has fully closed first.
+    updated = False
+    if UPDATE_ARG in sys.argv[1:]:
+        updated = True
+        i = sys.argv.index(UPDATE_ARG)
+        pids = [int(a) for a in sys.argv[i + 1:i + 3] if a.isdigit()]
+        wait_for_pids(pids)
     if already_running():
         from PySide6.QtWidgets import QApplication, QMessageBox
         QApplication.instance() or QApplication(sys.argv)
@@ -1640,7 +1892,14 @@ def main() -> int:
             "the system tray.")
         return 0
     setup_logging()
+    removed = []
+    if updated and getattr(sys, "frozen", False):
+        removed = cleanup_after_update(sys.executable)
+        log.info("updated to v%s; removed old copies: %s", APP_VERSION,
+                 ", ".join(removed) or "none")
     app, win = build_app()
+    if updated:
+        win.lbl_status.setText(f"Updated to v{APP_VERSION}.")
     win.show()
     code = app.exec()
 
