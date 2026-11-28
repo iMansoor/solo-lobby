@@ -42,7 +42,7 @@ import webbrowser
 from ctypes import wintypes
 
 APP_NAME = "Solo Lobby"
-APP_VERSION = "1.3.0"
+APP_VERSION = "1.4.0"
 
 # A small JSON you host (a GitHub raw file works well):
 #   {"version": "1.2.0", "url": "https://.../releases/latest", "notes": "..."}
@@ -99,15 +99,17 @@ def release_notes(notes) -> list:
 
 
 def report_body(description: str, version: str, winver: str, method: str,
-                admin: bool, detected: bool) -> str:
-    """The Discord message a problem report becomes. The free-text part is
-    capped so it cannot blow past Discord's 2000-char limit, and a short tag
-    line carries the version/OS/state - no names, paths, or anything personal."""
+                admin: bool, detected: bool, kind: str = "problem") -> str:
+    """The Discord message a problem report or a suggestion becomes. The
+    free-text part is capped so it cannot blow past Discord's 2000-char limit,
+    and a short tag line carries the version/OS/state - nothing personal."""
     desc = (description or "").strip()[:1500]
     tags = (f"v{version} · {winver} · method={method} · "
             f"{'admin' if admin else 'non-admin'} · "
             f"RDR2 {'detected' if detected else 'not detected'}")
-    return f"**Solo Lobby problem report**\n{desc}\n`{tags}`"
+    heading = ("Solo Lobby suggestion" if kind == "suggestion"
+               else "Solo Lobby problem report")
+    return f"**{heading}**\n{desc}\n`{tags}`"
 
 
 MAX_IMAGES = 3                     # per report
@@ -255,6 +257,42 @@ def hotkey_text(key: str, ctrl: bool, alt: bool, shift: bool) -> str:
         parts.append("Shift")
     parts.append(key)
     return "+".join(parts)
+
+
+# Recorded hotkeys. Keys that are safe on their own (they don't do anything in
+# the game); every other key needs Ctrl, Alt or Shift, or the hotkey would
+# swallow that key while playing (a plain "W" would stop you walking).
+SAFE_ALONE_VKS = set(range(0x70, 0x88)) | {0x2D, 0x24, 0x23, 0x21, 0x22, 0x13, 0x91}
+MODIFIER_VKS = {0x10, 0x11, 0x12, 0x14, 0x5B, 0x5C, 0x90, 0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5}
+_VK_NAMES = {
+    0x2D: "Insert", 0x24: "Home", 0x23: "End", 0x21: "Page Up", 0x22: "Page Down",
+    0x13: "Pause", 0x91: "Scroll Lock", 0x20: "Space", 0x09: "Tab", 0x0D: "Enter",
+    0x25: "Left", 0x26: "Up", 0x27: "Right", 0x28: "Down", 0x2E: "Delete",
+    0x08: "Backspace", 0xC0: "`", 0xBD: "-", 0xBB: "=", 0xDB: "[", 0xDD: "]",
+    0xDC: "\\", 0xBA: ";", 0xDE: "'", 0xBC: ",", 0xBE: ".", 0xBF: "/",
+    0x6A: "Num *", 0x6B: "Num +", 0x6D: "Num -", 0x6E: "Num .", 0x6F: "Num /",
+}
+
+
+def vk_name(vk: int) -> str:
+    """A readable name for a Windows virtual-key code (pure, tested)."""
+    if 0x70 <= vk <= 0x87:
+        return f"F{vk - 0x6F}"
+    if 0x30 <= vk <= 0x39 or 0x41 <= vk <= 0x5A:
+        return chr(vk)
+    if 0x60 <= vk <= 0x69:
+        return f"Num {vk - 0x60}"
+    return _VK_NAMES.get(vk, f"Key {vk}")
+
+
+def hotkey_check(vk: int, ctrl: bool, alt: bool, shift: bool) -> str:
+    """"" if this combination is a sensible hotkey, otherwise why not (pure)."""
+    if not vk or vk in MODIFIER_VKS:
+        return "Press a key together with Ctrl, Alt or Shift, not just those alone."
+    if not (ctrl or alt or shift) and vk not in SAFE_ALONE_VKS:
+        return (f"{vk_name(vk)} on its own would block that key in your game. "
+                "Hold Ctrl, Alt or Shift with it.")
+    return ""
 
 
 # --------------------------------------------------------------------------
@@ -449,6 +487,32 @@ def already_running() -> bool:
     _kernel32.CreateMutexW.argtypes = [wintypes.LPVOID, wintypes.BOOL, wintypes.LPCWSTR]
     _INSTANCE_MUTEX = _kernel32.CreateMutexW(None, False, "Local\\SoloLobbySingleInstance")
     return ctypes.get_last_error() == 183          # ERROR_ALREADY_EXISTS
+
+
+SHOW_MESSAGE_NAME = "SoloLobbyShowWindow"
+
+
+def show_message_id() -> int:
+    _user32.RegisterWindowMessageW.argtypes = [wintypes.LPCWSTR]
+    _user32.RegisterWindowMessageW.restype = wintypes.UINT
+    return _user32.RegisterWindowMessageW(SHOW_MESSAGE_NAME)
+
+
+def show_running_copy() -> bool:
+    """Opening the app while it already runs (maybe hidden in the tray) brings
+    that window back instead of starting a second copy. True if it was found."""
+    _user32.FindWindowW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR]
+    _user32.FindWindowW.restype = wintypes.HWND
+    _user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM,
+                                     wintypes.LPARAM]
+    hwnd = _user32.FindWindowW(None, APP_NAME)
+    if not hwnd:
+        return False
+    try:
+        _user32.AllowSetForegroundWindow(wintypes.DWORD(-1 & 0xFFFFFFFF))
+    except Exception:
+        pass
+    return bool(_user32.PostMessageW(hwnd, show_message_id(), 0, 0))
 
 
 def release_instance_lock() -> None:
@@ -1006,6 +1070,13 @@ def build_app():
         QLabel#value { color: #ededed; font-family: DISPLAY; font-size: 20px;
                   font-weight: normal; letter-spacing: 2px; }
         QLabel#status { color: #b5b5b5; font-size: 14px; }
+        QLabel#status[level="good"] { color: #ffffff; font-size: 15px; font-weight: 700; }
+        QLabel#status[level="bad"] { color: #e0433b; font-size: 14px; }
+        QPushButton#hkfield { background: #0e0e0e; border: 1px solid #2a2a2a;
+                  border-radius: 4px; color: #dcdcdc; padding: 6px 14px;
+                  font-size: 14px; text-align: center; min-width: 150px; }
+        QPushButton#hkfield:hover { border-color: #444444; }
+        QPushButton#hkfield[recording="true"] { border-color: #cb0101; color: #ffffff; }
         QLabel#keep { color: #8a8a8a; font-size: 13px; }
         QLabel#hint { color: #8a8a8a; font-size: 12px; }
         QLabel#ver { color: #6a6a6a; font-size: 12px; letter-spacing: 1px; }
@@ -1102,6 +1173,59 @@ def build_app():
             p.drawEllipse(4, 4, 8, 8)
             p.end()
 
+    class HotkeyField(QPushButton):
+        """Click it, press the keys you want, done. Esc cancels, Backspace
+        clears. While recording it holds the keyboard so the keys go here."""
+        recorded = Signal(int, bool, bool, bool)   # vk (0 = cleared), ctrl, alt, shift
+        cancelled = Signal()
+
+        def __init__(self):
+            super().__init__()
+            self.setObjectName("hkfield")
+            self.setCursor(Qt.PointingHandCursor)
+            self.setFocusPolicy(Qt.StrongFocus)
+            self.recording = False
+
+        def _mark(self, on):
+            self.recording = on
+            self.setProperty("recording", on)
+            self.style().unpolish(self)
+            self.style().polish(self)
+
+        def start(self):
+            self._mark(True)
+            self.setText("Press keys…")
+            self.setFocus()
+            self.grabKeyboard()
+
+        def stop(self, text):
+            if self.recording:
+                self.releaseKeyboard()
+            self._mark(False)
+            self.setText(text)
+
+        def keyPressEvent(self, e):
+            if not self.recording:
+                return super().keyPressEvent(e)
+            key, mods = e.key(), e.modifiers()
+            if key == Qt.Key_Escape:
+                self.cancelled.emit()
+                return
+            if key == Qt.Key_Backspace and not mods:
+                self.recorded.emit(0, False, False, False)
+                return
+            vk = int(e.nativeVirtualKey())
+            if key in (Qt.Key_Control, Qt.Key_Shift, Qt.Key_Alt, Qt.Key_Meta) \
+                    or vk in MODIFIER_VKS:
+                return                             # wait for the real key
+            self.recorded.emit(vk, bool(mods & Qt.ControlModifier),
+                               bool(mods & Qt.AltModifier), bool(mods & Qt.ShiftModifier))
+
+        def focusOutEvent(self, e):
+            if self.recording:
+                self.cancelled.emit()
+            super().focusOutEvent(e)
+
     class Window(QWidget):
         update_ready = Signal(bool, str, str, str)
         progress = Signal(int, str)        # remaining, verb word
@@ -1124,6 +1248,13 @@ def build_app():
             self.hk_alt = bool(s.get("hk_alt", False))
             self.hk_shift = bool(s.get("hk_shift", False))
             self.notified_version = str(s.get("notified_version", "") or "")
+            self.tray_hint_shown = bool(s.get("tray_hint_shown", False))
+            # The hotkey is stored as a key code; older settings kept a key
+            # name like "F6", converted here.
+            self.hk_vk = int(s.get("hk_vk", VK_KEYS.get(self.hk_key, 0)) or 0)
+            self.hk_key = vk_name(self.hk_vk) if self.hk_vk else ""
+            self._really_quitting = False
+            self._show_msg_id = show_message_id()
 
             self._busy = False
             self._cancel = threading.Event()
@@ -1144,7 +1275,7 @@ def build_app():
             self._build_tray()
             self.update_ready.connect(self._on_update_result)
             self.update_progress.connect(
-                lambda p: self.lbl_status.setText(f"Downloading update… {p}%"))
+                lambda p: self._status(f"Downloading update… {p}%"))
             self.update_done.connect(self._on_update_done)
             self._update_exe = ""
             self._update_sha = ""
@@ -1173,7 +1304,7 @@ def build_app():
             if self.keep:
                 self._start_auto()
             self._refresh_keep_label()
-            self.lbl_status.setText(self._hotkey_message(hotkey_ok))
+            self._status(self._hotkey_message(hotkey_ok), "" if hotkey_ok else "bad")
             log.info("ready: method=%s keep=%s every=%smin hotkey=%s (%s)", self.method,
                      self.keep, self.every,
                      hotkey_text(self.hk_key, self.hk_ctrl, self.hk_alt, self.hk_shift),
@@ -1296,27 +1427,18 @@ def build_app():
             hk = QHBoxLayout()
             hk.setSpacing(8)
             lbl_hk = QLabel("Hotkey")
-            self.cmb_key = QComboBox()
-            self.cmb_key.addItem("None", "")
-            for k in VK_KEYS:
-                self.cmb_key.addItem(k, k)
-            self._select_key(self.hk_key)
-            self.cmb_key.setFixedWidth(100)
-            self.cmb_key.currentIndexChanged.connect(self._hk_changed)
-            self.chk_ctrl = QCheckBox("Ctrl")
-            self.chk_alt = QCheckBox("Alt")
-            self.chk_shift = QCheckBox("Shift")
-            self.chk_ctrl.setChecked(self.hk_ctrl)
-            self.chk_alt.setChecked(self.hk_alt)
-            self.chk_shift.setChecked(self.hk_shift)
-            for c in (self.chk_ctrl, self.chk_alt, self.chk_shift):
-                c.toggled.connect(self._hk_changed)
+            self.hk_field = HotkeyField()
+            self.hk_field.setText(self._hotkey_label())
+            self.hk_field.clicked.connect(self._start_hk_record)
+            self.hk_field.recorded.connect(self._on_hk_recorded)
+            self.hk_field.cancelled.connect(self._on_hk_cancelled)
+            lbl_hk_hint = QLabel("Click, then press your keys")
+            lbl_hk_hint.setObjectName("hint")
             hk.addWidget(lbl_hk)
+            hk.addSpacing(6)
+            hk.addWidget(lbl_hk_hint)
             hk.addStretch(1)
-            hk.addWidget(self.cmb_key)
-            hk.addWidget(self.chk_ctrl)
-            hk.addWidget(self.chk_alt)
-            hk.addWidget(self.chk_shift)
+            hk.addWidget(self.hk_field)
             root.addLayout(hk)
 
             # ---- actions
@@ -1358,7 +1480,7 @@ def build_app():
             foot.setSpacing(8)
             lbl_ver = QLabel(f"v{APP_VERSION}")
             lbl_ver.setObjectName("ver")
-            self.btn_report = QPushButton("Report a problem")
+            self.btn_report = QPushButton("Report or suggest")
             self.btn_report.setObjectName("outline")
             self.btn_report.setCursor(Qt.PointingHandCursor)
             self.btn_report.clicked.connect(self._report_problem)
@@ -1412,10 +1534,11 @@ def build_app():
             self.raise_()
             self.activateWindow()
 
-        # Minimizing behaves like any Windows app (stays on the taskbar); the
-        # tray icon is always there as a second way to reach the window.
+        # Minimize keeps the window on the taskbar; X hides it to the tray (see
+        # closeEvent); the tray icon, or opening the app again, brings it back.
 
         def _quit(self):
+            self._really_quitting = True
             try:
                 self._tray.hide()
             except Exception:
@@ -1437,6 +1560,7 @@ def build_app():
                 "game_path": self.game_path, "hk_key": self.hk_key,
                 "hk_ctrl": self.hk_ctrl, "hk_alt": self.hk_alt, "hk_shift": self.hk_shift,
                 "notified_version": self.notified_version,
+                "tray_hint_shown": self.tray_hint_shown, "hk_vk": self.hk_vk,
             })
 
         def _method_hint(self):
@@ -1477,20 +1601,64 @@ def build_app():
                 f"Keeping you solo. Re-cutting every {self.every} min."
                 if self.keep else "")
 
-        def _select_key(self, key):
-            idx = self.cmb_key.findData(key)
-            self.cmb_key.setCurrentIndex(idx if idx >= 0 else 0)
+        def _hotkey_label(self):
+            return hotkey_text(self.hk_key, self.hk_ctrl, self.hk_alt, self.hk_shift)
 
-        def _hk_changed(self, *_):
-            self.hk_key = self.cmb_key.currentData() or ""
-            self.hk_ctrl = self.chk_ctrl.isChecked()
-            self.hk_alt = self.chk_alt.isChecked()
-            self.hk_shift = self.chk_shift.isChecked()
+        def _start_hk_record(self):
+            if self.hk_field.recording:
+                return
+            # Let go of the current hotkey while recording, so pressing it
+            # records it instead of starting a cut.
+            try:
+                ctypes.windll.user32.UnregisterHotKey(int(self.winId()), HOTKEY_ID)
+            except Exception:
+                pass
+            self.hk_field.start()
+            self._status("Press your keys now. Esc cancels, Backspace clears.")
+
+        def _on_hk_cancelled(self):
+            self.hk_field.stop(self._hotkey_label())
+            ok = self._apply_hotkey()
+            self._status(self._hotkey_message(ok), "" if ok else "bad")
+
+        def _on_hk_recorded(self, vk, ctrl, alt, shift):
+            if vk == 0:                                # Backspace: no hotkey
+                self.hk_vk, self.hk_key = 0, ""
+                self.hk_ctrl = self.hk_alt = self.hk_shift = False
+                self.hk_field.stop(self._hotkey_label())
+                self._apply_hotkey()
+                self._persist()
+                self._status("Hotkey removed.")
+                log.info("hotkey removed")
+                return
+            problem = hotkey_check(vk, ctrl, alt, shift)
+            if problem:                                # keep recording, try again
+                self._status(problem, "bad")
+                return
+            previous = (self.hk_vk, self.hk_key, self.hk_ctrl, self.hk_alt, self.hk_shift)
+            self.hk_vk, self.hk_key = vk, vk_name(vk)
+            self.hk_ctrl, self.hk_alt, self.hk_shift = ctrl, alt, shift
+            combo = self._hotkey_label()
+            if not self._apply_hotkey():               # taken: keep the old one
+                (self.hk_vk, self.hk_key, self.hk_ctrl,
+                 self.hk_alt, self.hk_shift) = previous
+                self._apply_hotkey()
+                self.hk_field.stop(self._hotkey_label())
+                self._status(f"{combo} is used by another app. Try a different one.", "bad")
+                log.info("hotkey %s refused: taken by another app", combo)
+                return
+            self.hk_field.stop(combo)
             self._persist()
-            hk_ok = self._apply_hotkey()
-            self.lbl_status.setText(self._hotkey_message(hk_ok))
-            log.info("hotkey set to %s (%s)", hotkey_text(self.hk_key, self.hk_ctrl,
-                     self.hk_alt, self.hk_shift), "ok" if hk_ok else "TAKEN by another app")
+            self._status(f"Hotkey set to {combo}.")
+            log.info("hotkey set to %s", combo)
+
+        def _status(self, text, level=""):
+            """One place for the status line, so its colour always matches the
+            message (good = white with a check mark, bad = red)."""
+            self.lbl_status.setProperty("level", level)
+            self.lbl_status.style().unpolish(self.lbl_status)
+            self.lbl_status.style().polish(self.lbl_status)
+            self.lbl_status.setText(text)
 
         def _pick_exe(self):
             path, _ = QFileDialog.getOpenFileName(
@@ -1508,9 +1676,7 @@ def build_app():
                 ctypes.windll.user32.UnregisterHotKey(int(self.winId()), HOTKEY_ID)
             except Exception:
                 pass
-            if not self.hk_key:
-                return True
-            vk = VK_KEYS.get(self.hk_key)
+            vk = self.hk_vk
             if not vk:
                 return True
             mods = hotkey_mods(self.hk_ctrl, self.hk_alt, self.hk_shift)
@@ -1532,6 +1698,9 @@ def build_app():
                     msg = wintypes.MSG.from_address(int(message))
                     if msg.message == WM_HOTKEY and msg.wParam == HOTKEY_ID:
                         self.fire_normal()
+                        return True, 0
+                    if msg.message == self._show_msg_id:   # app opened again
+                        self._show_window()
                         return True, 0
                 except Exception:
                     pass
@@ -1592,7 +1761,7 @@ def build_app():
             method = self.method if (self.method == "freeze" or is_admin()) else "freeze"
             pid, exe = find_game(self.game_path)
             if not pid:
-                self.lbl_status.setText("Start RDR2 first.")
+                self._status("Start RDR2 first.", "bad")
                 return
             log.info("cut started: method=%s, %ss", method, seconds)
             self._busy = True
@@ -1643,7 +1812,7 @@ def build_app():
                 firewall_delete()              # never leave the game blocked
                 self._rules_for = None
             self._rules_on = False
-            self.finished.emit("Done. You should be in a solo lobby.", "good")
+            self.finished.emit("You're in a solo lobby now.", "good")
 
         def _do_freeze(self, seconds, pid):
             rc = suspend_pid(pid)
@@ -1669,7 +1838,7 @@ def build_app():
                 self.finished.emit("RESUME FAILED - the game may still be frozen.", "bad")
                 return
             self._held_pid = None
-            self.finished.emit("Done. You should be in a solo lobby.", "good")
+            self.finished.emit("You're in a solo lobby now.", "good")
 
         def rescue(self):
             if self._held_pid is not None:
@@ -1682,7 +1851,7 @@ def build_app():
         def _on_progress(self, remaining, verb):
             # While frozen, input sent to the game piles up and hits it all at
             # once on resume, which is what usually crashes it.
-            self.lbl_status.setText(FREEZE_DURING if verb == "Freezing" else "")
+            self._status(FREEZE_DURING if verb == "Freezing" else "")
             self.btn_go.setText(f"{verb.upper()}…  {remaining}s")
             self.btn_go.setEnabled(False)
 
@@ -1691,7 +1860,10 @@ def build_app():
             # button never stays stuck if this lands before the worker's cleanup.
             self._busy = False
             (log.info if level == "good" else log.warning)("cut finished: %s", message)
-            self.lbl_status.setText(message)
+            if level == "good":
+                self._status("✓  " + message, "good")
+            else:
+                self._status(message, "bad")
             self._sync_buttons()
 
         # ---------------------------------------------------- keep solo
@@ -1708,22 +1880,40 @@ def build_app():
         def _report_problem(self):
             from PySide6.QtWidgets import QDialog, QTextEdit
             if not REPORT_URL:
-                self.lbl_status.setText("Reporting isn't set up in this build.")
+                self._status("Reporting isn't set up in this build.")
                 return
             dlg = QDialog(self)
-            dlg.setWindowTitle("Report a problem")
+            dlg.setWindowTitle("Report or suggest")
             dlg.setWindowIcon(self._icon)
             dlg.setStyleSheet(THEME)
             dlg.setFixedWidth(432)
             v = QVBoxLayout(dlg)
             v.setContentsMargins(22, 20, 22, 18)
             v.setSpacing(12)
-            lbl = QLabel("What went wrong?")
+
+            # ---- what kind: a problem, or an idea
+            tabs = QHBoxLayout()
+            tabs.setSpacing(22)
+            t_problem = QPushButton("PROBLEM")
+            t_idea = QPushButton("SUGGESTION")
+            for b in (t_problem, t_idea):
+                b.setObjectName("tab")
+                b.setCheckable(True)
+                b.setCursor(Qt.PointingHandCursor)
+                tabs.addWidget(b, 0)
+            tabs.addStretch(1)
+            kind_group = QButtonGroup(dlg)
+            kind_group.setExclusive(True)
+            kind_group.addButton(t_problem)
+            kind_group.addButton(t_idea)
+            t_problem.setChecked(True)
+            v.addLayout(tabs)
+
+            lbl = QLabel("")
             lbl.setObjectName("value")
             v.addWidget(lbl)
             txt = QTextEdit()
             txt.setFixedHeight(122)
-            txt.setPlaceholderText("Describe the problem and what you were doing…")
             v.addWidget(txt)
 
             # ---- images: pick files, or paste a screenshot from the clipboard
@@ -1803,16 +1993,31 @@ def build_app():
             btn_clear.clicked.connect(on_clear)
             refresh()
 
-            hint = QLabel("The app log, app version and Windows version are attached "
-                          "automatically. Names, user folders and personal info are "
-                          "removed first.")
+            hint = QLabel("")
             hint.setObjectName("hint")
             hint.setWordWrap(True)
             v.addWidget(hint)
+
+            def set_kind():
+                if t_idea.isChecked():
+                    lbl.setText("What's your idea?")
+                    txt.setPlaceholderText("Suggest a feature or a change…")
+                    hint.setText("Your app version is included. No names or "
+                                 "personal info are sent.")
+                else:
+                    lbl.setText("What went wrong?")
+                    txt.setPlaceholderText("Describe the problem and what you were "
+                                           "doing…")
+                    hint.setText("The app log, app version and Windows version are "
+                                 "attached automatically. Names, user folders and "
+                                 "personal info are removed first.")
+            t_problem.toggled.connect(lambda _c: set_kind())
+            set_kind()
+
             row = QHBoxLayout()
             row.addStretch(1)
-            cancel = QPushButton("Cancel")
-            cancel.setObjectName("link")
+            cancel = QPushButton("CANCEL")
+            cancel.setObjectName("sendalt")
             cancel.setCursor(Qt.PointingHandCursor)
             send = QPushButton("SEND")
             send.setObjectName("send")
@@ -1828,27 +2033,29 @@ def build_app():
             desc = txt.toPlainText().strip()
             if not desc and not images:
                 return
+            kind = "suggestion" if t_idea.isChecked() else "problem"
             content = report_body(desc or "(no description - see attached image)",
                                   APP_VERSION, platform.platform(), self.method,
-                                  is_admin(), bool(getattr(self, "_pid", 0)))
-            n = len(images)
-            self.lbl_status.setText(
-                f"Sending report with {n} image{'s' if n != 1 else ''}…" if n
-                else "Sending report…")
-            threading.Thread(target=self._send_report, args=(content, list(images)),
-                             daemon=True).start()
+                                  is_admin(), bool(getattr(self, "_pid", 0)), kind)
+            self._status("Sending…")
+            threading.Thread(target=self._send_report,
+                             args=(content, list(images), kind), daemon=True).start()
 
-        def _send_report(self, content, images=None):
-            log.info("sending problem report (%d image(s) + log)", len(images or []))
-            self.report_sent.emit(
-                post_report(REPORT_URL, content, images or None, log_tail()))
+        def _send_report(self, content, images=None, kind="problem"):
+            # The log helps with problems; an idea doesn't need it.
+            attach_log = kind == "problem"
+            log.info("sending %s (%d image(s)%s)", kind, len(images or []),
+                     " + log" if attach_log else "")
+            self.report_sent.emit(post_report(
+                REPORT_URL, content, images or None, log_tail() if attach_log else b""))
 
         def _on_report_sent(self, ok):
             (log.info if ok else log.warning)(
                 "problem report %s", "sent" if ok else "could not be sent")
-            self.lbl_status.setText(
-                "Thanks, your report was sent."
-                if ok else "Could not send the report. Try again later.")
+            if ok:
+                self._status("✓  Thanks, it was sent.", "good")
+            else:
+                self._status("Couldn't send it. Try again later.", "bad")
 
         # ------------------------------------------------------- updates
         def _check_updates(self, silent=False):
@@ -1856,12 +2063,12 @@ def build_app():
             blip (and one tray notice per version) if an update exists."""
             if not manifest_url() or getattr(self, "_checking", False):
                 if not silent and not manifest_url():
-                    self.lbl_status.setText("No update source is set in this build.")
+                    self._status("No update source is set in this build.")
                 return
             self._checking = True
             self._silent_check = silent
             if not silent:
-                self.lbl_status.setText("Checking…")
+                self._status("Checking…")
             threading.Thread(target=self._fetch_update, daemon=True).start()
 
         def _fetch_update(self):
@@ -1886,7 +2093,7 @@ def build_app():
             self._checking = False
             if not ok:
                 if not silent:
-                    self.lbl_status.setText("Could not check for updates.")
+                    self._status("Could not check for updates.", "bad")
                 return
             log.info("update check%s: latest is %s (%s)", " (automatic)" if silent else "",
                      version, "update available" if found else "up to date")
@@ -1895,7 +2102,7 @@ def build_app():
                 self.blip.stop()
                 self._set_update_button(False)
                 if not silent:
-                    self.lbl_status.setText("You have the latest version.")
+                    self._status("You have the latest version.")
                 return
             self._update_url, self._update_version = url, version
             self._update_found = True
@@ -1905,7 +2112,7 @@ def build_app():
                 self._show_whats_new()
                 return
             if not self.lbl_status.text():
-                self.lbl_status.setText(f"Version {version} is available.")
+                self._status(f"Version {version} is available.")
             # One tray notice per version, so it never nags.
             if version != self.notified_version and getattr(self, "_tray", None):
                 self._tray.showMessage(
@@ -1998,13 +2205,13 @@ def build_app():
 
         def _start_self_update(self):
             if self._busy:
-                self.lbl_status.setText("Wait for the cut to finish, then update.")
+                self._status("Wait for the cut to finish, then update.", "bad")
                 return
             self._busy = True                  # no cuts while updating
             self._sync_buttons()
             self.btn_upd.setEnabled(False)
             log.info("updating to %s", getattr(self, "_update_version", "?"))
-            self.lbl_status.setText("Downloading update… 0%")
+            self._status("Downloading update… 0%")
             threading.Thread(target=self._run_self_update, daemon=True).start()
 
         def _run_self_update(self):
@@ -2066,18 +2273,28 @@ def build_app():
             self._busy = False
             self._sync_buttons()
             self.btn_upd.setEnabled(True)
-            self.lbl_status.setText("Update failed, nothing was changed. Try again later.")
+            self._status("Update failed, nothing was changed. Try again later.", "bad")
 
         # --------------------------------------------------------- closing
         def closeEvent(self, event):
-            try:
-                ctypes.windll.user32.UnregisterHotKey(int(self.winId()), HOTKEY_ID)
-            except Exception:
-                pass
-            self._cancel.set()
-            self.rescue()
-            firewall_delete()
-            super().closeEvent(event)
+            # X hides the window to the tray, so the hotkey and Keep me solo
+            # keep working. Quit in the tray menu is what really exits.
+            if not self._really_quitting and getattr(self, "_tray", None):
+                event.ignore()
+                self.hide()
+                log.info("window closed to the tray")
+                if not self.tray_hint_shown:
+                    self._tray.showMessage(
+                        APP_NAME,
+                        "Still running in the tray, so your hotkey and Keep me solo "
+                        "keep working. To exit, right-click this icon and choose Quit.",
+                        self._icon, 8000)
+                    self.tray_hint_shown = True
+                    self._persist()
+                return
+            event.accept()
+            if not self._really_quitting:      # no tray available: X exits
+                QTimer.singleShot(0, self._quit)
 
     app = QApplication.instance() or QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
@@ -2092,7 +2309,7 @@ def build_app():
             log.warning("qt: %s", message)
     qInstallMessageHandler(_qt_message)
     app.setWindowIcon(app_icon())
-    app.setQuitOnLastWindowClosed(True)
+    app.setQuitOnLastWindowClosed(False)   # only Quit (tray menu) exits
     font = QFont("Segoe UI")
     font.setPointSize(10)
     app.setFont(font)
@@ -2116,6 +2333,8 @@ def main() -> int:
         pids = [int(a) for a in sys.argv[i + 1:i + 3] if a.isdigit()]
         wait_for_pids(pids)
     if already_running():
+        if show_running_copy():                # bring the open copy to the front
+            return 0
         from PySide6.QtWidgets import QApplication, QMessageBox
         QApplication.instance() or QApplication(sys.argv)
         QMessageBox.information(
@@ -2137,7 +2356,7 @@ def main() -> int:
                          ", ".join(leftovers))
     app, win = build_app()
     if updated:
-        win.lbl_status.setText(f"Updated to v{APP_VERSION}.")
+        win._status(f"✓  Updated to v{APP_VERSION}.", "good")
     win.show()
     code = app.exec()
 

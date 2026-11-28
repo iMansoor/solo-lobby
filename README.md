@@ -37,23 +37,31 @@ every few minutes automatically.
 The app finds the game on its own. If it says the game isn't detected, use
 **Browse** to point it at your `RDR2.exe` once.
 
-The app shows in both the taskbar and the system tray, and the hotkey works even
-while it's minimized.
+**Hotkey:** click the hotkey box and press the keys you want, for example
+Ctrl+Shift+S. Esc cancels, Backspace removes it. F-keys and keys like Insert or
+Home work on their own; any other key needs Ctrl, Alt or Shift so it doesn't
+block that key in your game.
+
+**Running in the background:** closing the window with **X** keeps Solo Lobby
+running in the system tray, so your hotkey and Keep me solo keep working. Click
+the tray icon (or open the app again) to bring the window back. To exit,
+right-click the tray icon and choose **Quit**. Minimizing keeps it on the taskbar.
 
 If the app is force-closed or your PC crashes in the middle of a cut, Red Dead
 Online may not connect properly afterwards. Open Solo Lobby once and it restores
 your connection automatically.
 
-## Updates and problem reports
+## Updates, problems and suggestions
 
 - **Check for updates** finds new versions, and **Update now** installs them
   inside the app: it downloads the new version, replaces the old one in the same
   place, removes old copies of Solo Lobby from that folder, and restarts. Your
   settings, taskbar pins and shortcuts keep working. (Coming from 1.0.0 or 1.1.0,
   download 1.2.0 once from the release page; every update after that is in-app.)
-- **Report a problem** sends a short report from inside the app, with optional
-  screenshots. The app's log, app version and Windows version are attached
-  automatically. Names, user folders and the PC name are removed first.
+- **Report or suggest** sends a problem report or an idea from inside the app,
+  with optional screenshots. Problem reports include the app's log, app version
+  and Windows version automatically, with names, user folders and the PC name
+  removed first. Suggestions only include the app version.
 
 The log lives in `%APPDATA%\SoloLobby\` (`solo_lobby.log`). It records starts,
 cuts and their results, errors, and whether the last session closed normally.

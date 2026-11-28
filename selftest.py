@@ -108,6 +108,31 @@ def case_report_images():
     check("no log, no log part", b'name="log"' in sl.build_multipart("x", [], "B"), False)
 
 
+def case_recorded_hotkey():
+    print("\nCASE: recorded hotkey")
+    check("F6 is named F6", sl.vk_name(0x75), "F6")
+    check("letters are named", sl.vk_name(0x53), "S")
+    check("Page Up is named", sl.vk_name(0x21), "Page Up")
+    check("numpad keys are named", sl.vk_name(0x63), "Num 3")
+    check("F-keys may be used alone", sl.hotkey_check(0x75, False, False, False), "")
+    check("Insert may be used alone", sl.hotkey_check(0x2D, False, False, False), "")
+    check("a plain W is refused (it would block walking)",
+          sl.hotkey_check(0x57, False, False, False) != "", True)
+    check("W with Ctrl is fine", sl.hotkey_check(0x57, True, False, False), "")
+    check("S with Shift+Alt is fine", sl.hotkey_check(0x53, False, True, True), "")
+    check("a modifier on its own is refused", sl.hotkey_check(0x11, True, False, False) != "", True)
+    check("Space alone is refused", sl.hotkey_check(0x20, False, False, False) != "", True)
+
+
+def case_suggestion():
+    print("\nCASE: report or suggest")
+    check("a problem keeps its heading",
+          "problem report" in sl.report_body("x", "1", "w", "block", True, True), True)
+    check("a suggestion is labelled as one",
+          "Solo Lobby suggestion" in sl.report_body("x", "1", "w", "block", True, True,
+                                                    "suggestion"), True)
+
+
 def case_release_notes():
     print("\nCASE: release notes")
     check("a list is kept as lines", sl.release_notes(["One", "Two"]), ["One", "Two"])
@@ -180,6 +205,7 @@ def main():
     print("=" * 66)
     for case in (case_version_compare, case_firewall_commands, case_cut_length,
                  case_report_body, case_report_images, case_release_notes,
+                 case_recorded_hotkey, case_suggestion,
                  case_self_update_rules,
                  case_log_scrubbing,
                  case_hotkey_helpers):
