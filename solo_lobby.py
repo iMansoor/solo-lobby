@@ -42,7 +42,7 @@ import webbrowser
 from ctypes import wintypes
 
 APP_NAME = "Solo Lobby"
-APP_VERSION = "1.2.0"
+APP_VERSION = "1.3.0"
 
 # A small JSON you host (a GitHub raw file works well):
 #   {"version": "1.2.0", "url": "https://.../releases/latest", "notes": "..."}
@@ -80,6 +80,22 @@ def parse_version(v: str) -> tuple:
 
 def is_newer(current: str, latest: str) -> bool:
     return parse_version(latest) > parse_version(current)
+
+
+def release_notes(notes) -> list:
+    """The "notes" from version.json as a list of short lines. Accepts a list of
+    strings or one string (one note per line, leading "-" or "*" dropped).
+    Pure, tested."""
+    if isinstance(notes, str):
+        notes = notes.splitlines()
+    if not isinstance(notes, (list, tuple)):
+        return []
+    out = []
+    for n in notes:
+        line = str(n).strip().lstrip("-*• ").strip()
+        if line:
+            out.append(line)
+    return out[:12]
 
 
 def report_body(description: str, version: str, winver: str, method: str,
@@ -963,7 +979,7 @@ def app_icon():
 # --------------------------------------------------------------------------
 def build_app():
     from PySide6.QtCore import QEvent, Qt, QTimer, Signal
-    from PySide6.QtGui import QAction, QFont, QIcon, QPixmap
+    from PySide6.QtGui import QAction, QColor, QFont, QIcon, QPainter, QPixmap
     from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox,
                                    QComboBox, QFileDialog, QFrame, QHBoxLayout,
                                    QLabel, QMenu, QPushButton,
@@ -1021,6 +1037,12 @@ def build_app():
         QPushButton#outline:hover { border-color: #cb0101; color: #ffffff;
                   background: #141414; }
         QPushButton#outline:pressed { background: #1c1c1c; }
+        QPushButton#outline[attention="true"] { border-color: #cb0101; color: #ffffff; }
+        QLabel#dlgtitle { color: #ededed; font-family: DISPLAY; font-size: 30px;
+                  font-weight: normal; letter-spacing: 2px; }
+        QLabel#dlgver { color: #8f8f8f; font-size: 13px; }
+        QLabel#note { color: #d6d6d6; font-size: 14px; }
+        QLabel#bullet { color: #cb0101; font-size: 14px; }
         QComboBox { background: #0e0e0e; border: 1px solid #2a2a2a; border-radius: 4px;
                   padding: 6px 10px; color: #dcdcdc; min-height: 16px; }
         QComboBox:hover { border-color: #444444; }
@@ -1037,6 +1059,43 @@ def build_app():
         QCheckBox::indicator:hover { border-color: #555555; }
         QCheckBox::indicator:checked { background: #cb0101; border-color: #cb0101; }
     """
+
+    class BlipDot(QWidget):
+        """A small red dot that gently pulses: "there's an update". Hidden and
+        idle (no timer running) until an update is found."""
+        def __init__(self, parent=None):
+            super().__init__(parent)
+            self.setFixedSize(16, 16)
+            self._alpha, self._step = 255, -14
+            self._timer = QTimer(self)
+            self._timer.timeout.connect(self._tick)
+            self.hide()
+
+        def start(self):
+            self.show()
+            if not self._timer.isActive():
+                self._timer.start(45)
+
+        def stop(self):
+            self._timer.stop()
+            self.hide()
+
+        def _tick(self):
+            self._alpha += self._step
+            if self._alpha <= 70 or self._alpha >= 255:
+                self._step = -self._step
+                self._alpha = max(70, min(255, self._alpha))
+            self.update()
+
+        def paintEvent(self, _e):
+            p = QPainter(self)
+            p.setRenderHint(QPainter.Antialiasing, True)
+            c = QColor("#cb0101")
+            c.setAlpha(self._alpha)
+            p.setPen(Qt.NoPen)
+            p.setBrush(c)
+            p.drawEllipse(4, 4, 8, 8)
+            p.end()
 
     class Window(QWidget):
         update_ready = Signal(bool, str, str, str)
@@ -1059,6 +1118,7 @@ def build_app():
             self.hk_ctrl = bool(s.get("hk_ctrl", False))
             self.hk_alt = bool(s.get("hk_alt", False))
             self.hk_shift = bool(s.get("hk_shift", False))
+            self.notified_version = str(s.get("notified_version", "") or "")
 
             self._busy = False
             self._cancel = threading.Event()
@@ -1083,6 +1143,15 @@ def build_app():
             self.update_done.connect(self._on_update_done)
             self._update_exe = ""
             self._update_sha = ""
+            self._update_notes = []
+            self._update_version = ""
+            self._update_found = False
+            self._silent_check = False
+            # Check quietly a few seconds after start, then every 6 hours.
+            QTimer.singleShot(4000, lambda: self._check_updates(silent=True))
+            self._upd_timer = QTimer(self)
+            self._upd_timer.timeout.connect(lambda: self._check_updates(silent=True))
+            self._upd_timer.start(6 * 60 * 60 * 1000)
             self.progress.connect(self._on_progress)
             self.finished.connect(self._on_finished)
             self.report_sent.connect(self._on_report_sent)
@@ -1291,10 +1360,12 @@ def build_app():
             self.btn_upd = QPushButton("Check for updates")
             self.btn_upd.setObjectName("outline")
             self.btn_upd.setCursor(Qt.PointingHandCursor)
-            self.btn_upd.clicked.connect(self._check_updates)
+            self.btn_upd.clicked.connect(self._on_update_button)
+            self.blip = BlipDot()
             foot.addWidget(lbl_ver, 0, Qt.AlignVCenter)
             foot.addStretch(1)
             foot.addWidget(self.btn_report, 0, Qt.AlignVCenter)
+            foot.addWidget(self.blip, 0, Qt.AlignVCenter)
             foot.addWidget(self.btn_upd, 0, Qt.AlignVCenter)
             root.addLayout(foot)
 
@@ -1324,6 +1395,7 @@ def build_app():
             menu.addAction(act_quit)
             self._tray.setContextMenu(menu)
             self._tray.activated.connect(self._tray_activated)
+            self._tray.messageClicked.connect(self._tray_message_clicked)
             self._tray.show()
 
         def _tray_activated(self, reason):
@@ -1359,6 +1431,7 @@ def build_app():
                 "keep": self.keep, "every": self.every,
                 "game_path": self.game_path, "hk_key": self.hk_key,
                 "hk_ctrl": self.hk_ctrl, "hk_alt": self.hk_alt, "hk_shift": self.hk_shift,
+                "notified_version": self.notified_version,
             })
 
         def _method_hint(self):
@@ -1773,11 +1846,17 @@ def build_app():
                 if ok else "Could not send the report. Try again later.")
 
         # ------------------------------------------------------- updates
-        def _check_updates(self):
-            if not manifest_url():
-                self.lbl_status.setText("No update source is set in this build.")
+        def _check_updates(self, silent=False):
+            """silent=True is the automatic check: no status messages, just the
+            blip (and one tray notice per version) if an update exists."""
+            if not manifest_url() or getattr(self, "_checking", False):
+                if not silent and not manifest_url():
+                    self.lbl_status.setText("No update source is set in this build.")
                 return
-            self.lbl_status.setText("Checking…")
+            self._checking = True
+            self._silent_check = silent
+            if not silent:
+                self.lbl_status.setText("Checking…")
             threading.Thread(target=self._fetch_update, daemon=True).start()
 
         def _fetch_update(self):
@@ -1790,6 +1869,7 @@ def build_app():
                 url = str(data.get("url", ""))
                 self._update_exe = str(data.get("exe", "") or "")
                 self._update_sha = str(data.get("sha256", "") or "")
+                self._update_notes = release_notes(data.get("notes"))
                 self.update_ready.emit(
                     True, "1" if is_newer(APP_VERSION, latest) else "", latest, url)
             except Exception as exc:
@@ -1797,33 +1877,119 @@ def build_app():
                 self.update_ready.emit(False, "", "", "")
 
         def _on_update_result(self, ok, found, version, url):
-            if ok:
-                log.info("update check: latest is %s (%s)", version,
-                         "update available" if found else "up to date")
+            silent = self._silent_check
+            self._checking = False
             if not ok:
-                self.lbl_status.setText("Could not check for updates.")
+                if not silent:
+                    self.lbl_status.setText("Could not check for updates.")
                 return
-            if found:
-                self._update_url = url
-                self._update_version = version
-                self.lbl_status.setText(f"Update available: {version}")
-                try:
-                    self.btn_upd.clicked.disconnect()
-                except Exception:
-                    pass
-                # Update in place when this is the real app and the release
-                # lists its exe and fingerprint; otherwise open the page.
-                testing = manifest_url() != UPDATE_MANIFEST_URL
-                if (getattr(sys, "frozen", False) and self._update_sha
-                        and exe_url_allowed(self._update_exe, testing)):
-                    self.btn_upd.setText("Update now")
-                    self.btn_upd.clicked.connect(self._start_self_update)
-                else:
-                    self.btn_upd.setText("Download")
-                    self.btn_upd.clicked.connect(
-                        lambda: webbrowser.open(self._update_url) if self._update_url else None)
+            log.info("update check%s: latest is %s (%s)", " (automatic)" if silent else "",
+                     version, "update available" if found else "up to date")
+            if not found:
+                self._update_found = False
+                self.blip.stop()
+                self._set_update_button(False)
+                if not silent:
+                    self.lbl_status.setText("You have the latest version.")
+                return
+            self._update_url, self._update_version = url, version
+            self._update_found = True
+            self._set_update_button(True)
+            self.blip.start()
+            if not silent:
+                self._show_whats_new()
+                return
+            if not self.lbl_status.text():
+                self.lbl_status.setText(f"Version {version} is available.")
+            # One tray notice per version, so it never nags.
+            if version != self.notified_version and getattr(self, "_tray", None):
+                self._tray.showMessage(
+                    APP_NAME, f"Version {version} is available. Click to see what's new.",
+                    self._icon, 6000)
+                self.notified_version = version
+                self._persist()
+
+        def _set_update_button(self, available):
+            self.btn_upd.setText("Update available" if available else "Check for updates")
+            self.btn_upd.setProperty("attention", bool(available))
+            self.btn_upd.style().unpolish(self.btn_upd)
+            self.btn_upd.style().polish(self.btn_upd)
+
+        def _on_update_button(self):
+            if self._update_found:
+                self._show_whats_new()
             else:
-                self.lbl_status.setText("You have the latest version.")
+                self._check_updates()
+
+        def _tray_message_clicked(self):
+            self._show_window()
+            if self._update_found:
+                QTimer.singleShot(250, self._show_whats_new)
+
+        def _can_self_update(self):
+            """In place when this is the real app and the release lists its exe
+            and fingerprint; otherwise the button opens the release page."""
+            testing = manifest_url() != UPDATE_MANIFEST_URL
+            return bool(getattr(sys, "frozen", False) and self._update_sha
+                        and exe_url_allowed(self._update_exe, testing))
+
+        def _show_whats_new(self):
+            from PySide6.QtWidgets import QDialog
+            dlg = QDialog(self)
+            dlg.setWindowTitle("Update available")
+            dlg.setWindowIcon(self._icon)
+            dlg.setStyleSheet(THEME)
+            dlg.setFixedWidth(430)
+            v = QVBoxLayout(dlg)
+            v.setContentsMargins(26, 22, 26, 20)
+            v.setSpacing(0)
+            title = QLabel("WHAT'S NEW")
+            title.setObjectName("dlgtitle")
+            v.addWidget(title)
+            v.addSpacing(8)
+            rule = QFrame()
+            rule.setObjectName("redrule")
+            rule.setFixedSize(48, 3)
+            v.addWidget(rule)
+            v.addSpacing(10)
+            ver = QLabel(f"Version {self._update_version}  ·  you have {APP_VERSION}")
+            ver.setObjectName("dlgver")
+            v.addWidget(ver)
+            v.addSpacing(16)
+            for line in (self._update_notes or ["Fixes and improvements."]):
+                row = QHBoxLayout()
+                row.setSpacing(10)
+                dot = QLabel("■")
+                dot.setObjectName("bullet")
+                dot.setAlignment(Qt.AlignTop)
+                text = QLabel(line)
+                text.setObjectName("note")
+                text.setWordWrap(True)
+                row.addWidget(dot, 0, Qt.AlignTop)
+                row.addWidget(text, 1)
+                v.addLayout(row)
+                v.addSpacing(8)
+            v.addSpacing(14)
+            buttons = QHBoxLayout()
+            buttons.addStretch(1)
+            later = QPushButton("Later")
+            later.setObjectName("link")
+            later.setCursor(Qt.PointingHandCursor)
+            go = QPushButton("UPDATE NOW" if self._can_self_update() else "DOWNLOAD")
+            go.setObjectName("send")
+            go.setCursor(Qt.PointingHandCursor)
+            later.clicked.connect(dlg.reject)
+            go.clicked.connect(dlg.accept)
+            buttons.addWidget(later)
+            buttons.addSpacing(12)
+            buttons.addWidget(go)
+            v.addLayout(buttons)
+            if dlg.exec() != QDialog.Accepted:
+                return
+            if self._can_self_update():
+                self._start_self_update()
+            elif self._update_url:
+                webbrowser.open(self._update_url)
 
         def _start_self_update(self):
             if self._busy:

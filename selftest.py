@@ -108,6 +108,17 @@ def case_report_images():
     check("no log, no log part", b'name="log"' in sl.build_multipart("x", [], "B"), False)
 
 
+def case_release_notes():
+    print("\nCASE: release notes")
+    check("a list is kept as lines", sl.release_notes(["One", "Two"]), ["One", "Two"])
+    check("text is split per line, bullets dropped",
+          sl.release_notes("- Faster\n* Fixed crash\n\n• New logo"),
+          ["Faster", "Fixed crash", "New logo"])
+    check("empty or missing notes give nothing", sl.release_notes(None), [])
+    check("blank entries are skipped", sl.release_notes(["", "  ", "Real"]), ["Real"])
+    check("very long lists are capped", len(sl.release_notes([str(i) for i in range(50)])), 12)
+
+
 def case_self_update_rules():
     print("\nCASE: self-update safety rules")
     rel = "https://github.com/iMansoor/solo-lobby/releases/download/v1.2.0/SoloLobby.exe"
@@ -168,7 +179,8 @@ def main():
     print("Solo Lobby - offline self test")
     print("=" * 66)
     for case in (case_version_compare, case_firewall_commands, case_cut_length,
-                 case_report_body, case_report_images, case_self_update_rules,
+                 case_report_body, case_report_images, case_release_notes,
+                 case_self_update_rules,
                  case_log_scrubbing,
                  case_hotkey_helpers):
         case()
