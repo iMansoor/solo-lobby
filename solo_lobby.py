@@ -57,8 +57,9 @@ EVERY_CHOICES = [1, 2, 3, 5, 10]
 
 BLOCK_HINT = ("Blocks the game's UDP for a moment, so the others drop while you "
               "stay connected to Rockstar. Recommended.")
-FREEZE_HINT = ("Suspends the game instead. No admin needed, but it can "
-               "occasionally crash RDR2.")
+FREEZE_HINT = ("Pauses the game for 12 seconds instead. Don't click or press "
+               "anything in the game until it's done, or it may crash.")
+FREEZE_DURING = "Hands off the game until the countdown ends."
 TOS_WARNING = ("Solo-session tools break Rockstar's Terms of Service. Your "
                "account can be suspended or banned. Use at your own risk.")
 
@@ -1382,7 +1383,9 @@ def build_app():
                 self._rules_on = False
 
         def _on_progress(self, remaining, verb):
-            self.lbl_status.setText("")
+            # While frozen, input sent to the game piles up and hits it all at
+            # once on resume, which is what usually crashes it.
+            self.lbl_status.setText(FREEZE_DURING if verb == "Freezing" else "")
             self.btn_go.setText(f"{verb.upper()}…  {remaining}s")
             self.btn_go.setEnabled(False)
 

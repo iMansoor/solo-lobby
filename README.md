@@ -18,7 +18,8 @@ There are two methods:
 - **Network block** (default, recommended): blocks the game's player-to-player
   traffic for a moment. Needs administrator rights, which the app asks for.
 - **Freeze**: pauses the game for a moment instead. Use it only if network block
-  doesn't work for you; it can occasionally crash the game.
+  doesn't work for you. Don't click or press anything in the game during the 12
+  seconds: touching the game while it's paused is what usually makes it crash.
 
 Each cut lasts 12 seconds. That's the most stable length, so it isn't adjustable.
 
