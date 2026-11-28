@@ -638,13 +638,12 @@ def build_app():
         QPushButton#link { background: transparent; border: none; color: #cb0101;
                   font-size: 13px; font-weight: 600; }
         QPushButton#link:hover { color: #e74038; }
-        QPushButton#foot { background: #0e0e0e; border: 1px solid #3a3a3a;
-                  border-radius: 4px; color: #e0e0e0; padding: 9px 10px;
-                  font-family: DISPLAY; font-size: 18px; font-weight: normal;
-                  letter-spacing: 2px; }
-        QPushButton#foot:hover { border-color: #cb0101; color: #ffffff;
+        QPushButton#outline { background: #0e0e0e; border: 1px solid #3a3a3a;
+                  border-radius: 4px; color: #e0e0e0; padding: 4px 11px;
+                  font-size: 13px; font-weight: 600; }
+        QPushButton#outline:hover { border-color: #cb0101; color: #ffffff;
                   background: #141414; }
-        QPushButton#foot:pressed { background: #1c1c1c; }
+        QPushButton#outline:pressed { background: #1c1c1c; }
         QComboBox { background: #0e0e0e; border: 1px solid #2a2a2a; border-radius: 4px;
                   padding: 6px 10px; color: #dcdcdc; min-height: 16px; }
         QComboBox:hover { border-color: #444444; }
@@ -770,8 +769,8 @@ def build_app():
             grow = QHBoxLayout()
             self.lbl_game = QLabel("")
             self.lbl_game.setObjectName("pill")
-            self.btn_pick = QPushButton("")
-            self.btn_pick.setObjectName("link")
+            self.btn_pick = QPushButton("Browse")
+            self.btn_pick.setObjectName("outline")
             self.btn_pick.setCursor(Qt.PointingHandCursor)
             self.btn_pick.clicked.connect(self._pick_exe)
             grow.addWidget(self.lbl_game, 1)
@@ -893,30 +892,24 @@ def build_app():
             root.addWidget(self.admin_box)
 
             # ---- footer
-            root.addSpacing(18)
-            sep = QFrame()
-            sep.setObjectName("hair")
-            sep.setFixedHeight(1)
-            root.addWidget(sep)
-            root.addSpacing(14)
+            root.addSpacing(16)
             foot = QHBoxLayout()
-            foot.setSpacing(10)
+            foot.setSpacing(8)
+            lbl_ver = QLabel(f"v{APP_VERSION}")
+            lbl_ver.setObjectName("ver")
             self.btn_report = QPushButton("Report a problem")
-            self.btn_report.setObjectName("foot")
+            self.btn_report.setObjectName("outline")
             self.btn_report.setCursor(Qt.PointingHandCursor)
             self.btn_report.clicked.connect(self._report_problem)
             self.btn_upd = QPushButton("Check for updates")
-            self.btn_upd.setObjectName("foot")
+            self.btn_upd.setObjectName("outline")
             self.btn_upd.setCursor(Qt.PointingHandCursor)
             self.btn_upd.clicked.connect(self._check_updates)
-            foot.addWidget(self.btn_report, 1)
-            foot.addWidget(self.btn_upd, 1)
+            foot.addWidget(lbl_ver, 0, Qt.AlignVCenter)
+            foot.addStretch(1)
+            foot.addWidget(self.btn_report, 0, Qt.AlignVCenter)
+            foot.addWidget(self.btn_upd, 0, Qt.AlignVCenter)
             root.addLayout(foot)
-            root.addSpacing(10)
-            lbl_ver = QLabel(f"Version {APP_VERSION}")
-            lbl_ver.setObjectName("ver")
-            lbl_ver.setAlignment(Qt.AlignCenter)
-            root.addWidget(lbl_ver)
 
             self._method_hint()
 
@@ -1069,7 +1062,7 @@ def build_app():
 
         def _hotkey_message(self, ok: bool) -> str:
             if ok:
-                return "Ready when you are."
+                return ""
             combo = hotkey_text(self.hk_key, self.hk_ctrl, self.hk_alt, self.hk_shift)
             return f"{combo} is used by another app. Pick a different hotkey."
 
@@ -1094,11 +1087,9 @@ def build_app():
             self.lbl_game.setText(
                 f'<span style="color:{dot}">●</span>&nbsp;&nbsp;'
                 f'<span style="color:#cfcfcf">{text}</span>')
-            self.btn_pick.setText("Change…" if (path or self.game_path)
-                                  else "Select RDR2.exe…")
             shown = path or self.game_path
             self.lbl_path.setText(shown if shown
-                                  else "Can't find the game? Point it at your RDR2.exe.")
+                                  else "Can't find the game? Click Browse and pick your RDR2.exe.")
             self._refresh_admin()
             self._sync_buttons()
 
@@ -1188,7 +1179,7 @@ def build_app():
                 firewall_delete()              # never leave the game blocked
                 self._rules_for = None
             self._rules_on = False
-            self.finished.emit("Done. You should be alone now.", "good")
+            self.finished.emit("Done. You should be in a solo lobby.", "good")
 
         def _do_freeze(self, seconds, pid):
             rc = suspend_pid(pid)
@@ -1214,7 +1205,7 @@ def build_app():
                 self.finished.emit("RESUME FAILED - the game may still be frozen.", "bad")
                 return
             self._held_pid = None
-            self.finished.emit("Done. You should be alone now.", "good")
+            self.finished.emit("Done. You should be in a solo lobby.", "good")
 
         def rescue(self):
             if self._held_pid is not None:

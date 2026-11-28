@@ -34,7 +34,7 @@ every few minutes automatically.
 4. Press **SOLO NOW**, or your hotkey (F6 by default).
 
 The app finds the game on its own. If it says the game isn't detected, use
-**Select RDR2.exe** to point it at the game once.
+**Browse** to point it at your `RDR2.exe` once.
 
 Minimizing the app sends it to the system tray, and the hotkey keeps working from
 there.
