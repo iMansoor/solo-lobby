@@ -98,6 +98,9 @@ def release_notes(notes) -> list:
     return out[:12]
 
 
+KIND_NAME = {"problem": "problem report", "suggestion": "suggestion"}
+
+
 def report_body(description: str, version: str, winver: str, method: str,
                 admin: bool, detected: bool, kind: str = "problem") -> str:
     """The Discord message a problem report or a suggestion becomes. The
@@ -1072,9 +1075,11 @@ def build_app():
         QLabel#status { color: #b5b5b5; font-size: 14px; }
         QLabel#status[level="good"] { color: #ffffff; font-size: 15px; font-weight: 700; }
         QLabel#status[level="bad"] { color: #e0433b; font-size: 14px; }
+        QLabel#settitle { color: #e6e6e6; font-size: 14px; }
+        QComboBox#keepbox { min-height: 22px; max-height: 22px; }
         QPushButton#hkfield { background: #0e0e0e; border: 1px solid #2a2a2a;
-                  border-radius: 4px; color: #dcdcdc; padding: 6px 14px;
-                  font-size: 14px; text-align: center; min-width: 150px; }
+                  border-radius: 4px; color: #dcdcdc; padding: 6px 10px;
+                  font-size: 14px; text-align: left; }
         QPushButton#hkfield:hover { border-color: #444444; }
         QPushButton#hkfield[recording="true"] { border-color: #cb0101; color: #ffffff; }
         QLabel#keep { color: #8a8a8a; font-size: 13px; }
@@ -1230,7 +1235,7 @@ def build_app():
         update_ready = Signal(bool, str, str, str)
         progress = Signal(int, str)        # remaining, verb word
         finished = Signal(str, str)        # message, level
-        report_sent = Signal(bool)         # a problem report went through (or not)
+        report_sent = Signal(bool, str)    # sent?, "problem" or "suggestion"
         update_progress = Signal(int)      # self-update download, percent
         update_done = Signal(bool, str)    # self-update swapped in?, reason if not
 
@@ -1407,39 +1412,27 @@ def build_app():
             root.addWidget(self._header("SETTINGS"))
             root.addSpacing(12)
 
-            krow = QHBoxLayout()
-            krow.setSpacing(10)
-            self.chk_keep = QCheckBox("Keep me solo")
-            self.chk_keep.setChecked(self.keep)
-            self.chk_keep.toggled.connect(self._keep_toggled)
-            self.cmb_every = QComboBox()
+            # Each setting: a title with a short hint under it, and a control
+            # on the right. Both controls share one size so they line up.
+            self.cmb_keep = QComboBox()
+            self.cmb_keep.setObjectName("keepbox")
+            self.cmb_keep.addItem("Off", 0)
             for mn in EVERY_CHOICES:
-                self.cmb_every.addItem(f"every {mn} min", mn)
-            self.cmb_every.setFixedWidth(128)
-            idx = EVERY_CHOICES.index(self.every) if self.every in EVERY_CHOICES else 1
-            self.cmb_every.setCurrentIndex(idx)
-            self.cmb_every.currentIndexChanged.connect(self._every_changed)
-            krow.addWidget(self.chk_keep, 1)
-            krow.addWidget(self.cmb_every, 0)
-            root.addLayout(krow)
+                self.cmb_keep.addItem(f"Every {mn} min", mn)
+            self._select_keep()
+            self.cmb_keep.currentIndexChanged.connect(self._keep_choice)
+            root.addLayout(self._setting_row(
+                "Keep me solo", "Re-cuts on a timer so you stay alone",
+                self.cmb_keep))
 
-            root.addSpacing(10)
-            hk = QHBoxLayout()
-            hk.setSpacing(8)
-            lbl_hk = QLabel("Hotkey")
+            root.addSpacing(14)
             self.hk_field = HotkeyField()
             self.hk_field.setText(self._hotkey_label())
             self.hk_field.clicked.connect(self._start_hk_record)
             self.hk_field.recorded.connect(self._on_hk_recorded)
             self.hk_field.cancelled.connect(self._on_hk_cancelled)
-            lbl_hk_hint = QLabel("Click, then press your keys")
-            lbl_hk_hint.setObjectName("hint")
-            hk.addWidget(lbl_hk)
-            hk.addSpacing(6)
-            hk.addWidget(lbl_hk_hint)
-            hk.addStretch(1)
-            hk.addWidget(self.hk_field)
-            root.addLayout(hk)
+            root.addLayout(self._setting_row(
+                "Hotkey", "Click the box, then press your keys", self.hk_field))
 
             # ---- actions
             root.addSpacing(22)
@@ -1513,7 +1506,7 @@ def build_app():
             self.act_keep = QAction("Keep me solo", self)
             self.act_keep.setCheckable(True)
             self.act_keep.setChecked(self.keep)
-            self.act_keep.triggered.connect(lambda c: self.chk_keep.setChecked(bool(c)))
+            self.act_keep.triggered.connect(lambda c: self._set_keep_from_tray(bool(c)))
             act_quit = QAction("Quit", self)
             act_quit.triggered.connect(self._quit)
             for a in (act_show, act_go, self.act_keep):
@@ -1573,10 +1566,36 @@ def build_app():
             self._refresh_admin()
             log.info("method set to %s", self.method)
 
-        def _keep_toggled(self, on):
-            self.keep = bool(on)
-            log.info("keep me solo %s (every %s min)", "on" if self.keep else "off",
-                     self.every)
+        def _setting_row(self, title, hint, control):
+            row = QHBoxLayout()
+            row.setSpacing(14)
+            text = QVBoxLayout()
+            text.setSpacing(2)
+            t = QLabel(title)
+            t.setObjectName("settitle")
+            h = QLabel(hint)
+            h.setObjectName("hint")
+            text.addWidget(t)
+            text.addWidget(h)
+            row.addLayout(text, 1)
+            control.setFixedSize(172, 36)
+            row.addWidget(control, 0, Qt.AlignVCenter)
+            return row
+
+        def _select_keep(self):
+            """Show the current choice: Off, or the interval when it's on."""
+            value = self.every if self.keep else 0
+            idx = self.cmb_keep.findData(value)
+            self.cmb_keep.blockSignals(True)
+            self.cmb_keep.setCurrentIndex(idx if idx >= 0 else 0)
+            self.cmb_keep.blockSignals(False)
+
+        def _keep_choice(self, i):
+            value = int(self.cmb_keep.itemData(i) or 0)
+            self.keep = value > 0
+            if value:
+                self.every = value
+            log.info("keep me solo %s", f"every {self.every} min" if self.keep else "off")
             self._persist()
             if self.keep:
                 self._start_auto()
@@ -1588,13 +1607,10 @@ def build_app():
                 self.act_keep.setChecked(self.keep)
                 self.act_keep.blockSignals(False)
 
-        def _every_changed(self, i):
-            self.every = int(self.cmb_every.itemData(i))
-            log.info("keep me solo interval set to %s min", self.every)
-            self._persist()
-            if self.keep:
-                self._start_auto()
-            self._refresh_keep_label()
+        def _set_keep_from_tray(self, on):
+            """Tray menu toggle: on uses the last interval, off turns it off."""
+            idx = self.cmb_keep.findData(self.every if on else 0)
+            self.cmb_keep.setCurrentIndex(idx if idx >= 0 else 0)
 
         def _refresh_keep_label(self):
             self.lbl_keep.setText(
@@ -1917,7 +1933,14 @@ def build_app():
             v.addWidget(txt)
 
             # ---- images: pick files, or paste a screenshot from the clipboard
-            images = []                    # (name, bytes, mime)
+            # Problem and Suggestion keep separate drafts (text and images),
+            # so switching tabs never carries one into the other.
+            drafts = {"problem": {"text": "", "images": []},
+                      "suggestion": {"text": "", "images": []}}
+            state = {"kind": "problem"}
+
+            def cur():                     # images of the open tab: (name, bytes, mime)
+                return drafts[state["kind"]]["images"]
             arow = QHBoxLayout()
             arow.setSpacing(16)
             btn_attach = QPushButton("+ Attach image…")
@@ -1939,22 +1962,22 @@ def build_app():
             def refresh(msg=""):
                 if msg:
                     lbl_att.setText(msg)
-                elif images:
-                    kb = sum(len(d) for _, d, _ in images) // 1024
-                    lbl_att.setText(f"Attached: {', '.join(n for n, _, _ in images)}"
+                elif cur():
+                    kb = sum(len(d) for _, d, _ in cur()) // 1024
+                    lbl_att.setText(f"Attached: {', '.join(n for n, _, _ in cur())}"
                                     f"  ({kb} KB)")
                 else:
                     lbl_att.setText(f"Optional: up to {MAX_IMAGES} images. Tip: "
                                     "Win+Shift+S, then Paste screenshot.")
-                btn_clear.setVisible(bool(images))
-                full = len(images) >= MAX_IMAGES
+                btn_clear.setVisible(bool(cur()))
+                full = len(cur()) >= MAX_IMAGES
                 btn_attach.setEnabled(not full)
                 btn_paste.setEnabled(not full)
 
             def add(qimg):
                 if qimg is None or qimg.isNull():
                     return False
-                if len(images) >= MAX_IMAGES:
+                if len(cur()) >= MAX_IMAGES:
                     refresh(f"You can attach up to {MAX_IMAGES} images.")
                     return False
                 enc = encode_image(qimg)
@@ -1963,7 +1986,7 @@ def build_app():
                     return False
                 data, ext, mime = enc
                 # a neutral name - the original filename could hold personal info
-                images.append((f"image-{len(images) + 1}.{ext}", data, mime))
+                cur().append((f"image-{len(cur()) + 1}.{ext}", data, mime))
                 return True
 
             def on_attach():
@@ -1971,7 +1994,7 @@ def build_app():
                 paths, _ = QFileDialog.getOpenFileNames(
                     dlg, "Attach images", "",
                     "Images (*.png *.jpg *.jpeg *.bmp *.gif *.webp)")
-                for p in paths[: MAX_IMAGES - len(images)]:
+                for p in paths[: MAX_IMAGES - len(cur())]:
                     add(QImage(p))
                 refresh()
 
@@ -1985,7 +2008,7 @@ def build_app():
                 refresh()
 
             def on_clear():
-                images.clear()
+                cur().clear()
                 refresh()
 
             btn_attach.clicked.connect(on_attach)
@@ -1999,7 +2022,13 @@ def build_app():
             v.addWidget(hint)
 
             def set_kind():
-                if t_idea.isChecked():
+                new = "suggestion" if t_idea.isChecked() else "problem"
+                if new != state["kind"]:
+                    drafts[state["kind"]]["text"] = txt.toPlainText()
+                    state["kind"] = new
+                    txt.setPlainText(drafts[new]["text"])
+                    refresh()
+                if new == "suggestion":
                     lbl.setText("What's your idea?")
                     txt.setPlaceholderText("Suggest a feature or a change…")
                     hint.setText("Your app version is included. No names or "
@@ -2030,14 +2059,15 @@ def build_app():
             v.addLayout(row)
             if dlg.exec() != QDialog.Accepted:
                 return
+            kind = state["kind"]
+            images = cur()
             desc = txt.toPlainText().strip()
             if not desc and not images:
                 return
-            kind = "suggestion" if t_idea.isChecked() else "problem"
             content = report_body(desc or "(no description - see attached image)",
                                   APP_VERSION, platform.platform(), self.method,
                                   is_admin(), bool(getattr(self, "_pid", 0)), kind)
-            self._status("Sending…")
+            self._status(f"Sending your {KIND_NAME[kind]}…")
             threading.Thread(target=self._send_report,
                              args=(content, list(images), kind), daemon=True).start()
 
@@ -2046,16 +2076,17 @@ def build_app():
             attach_log = kind == "problem"
             log.info("sending %s (%d image(s)%s)", kind, len(images or []),
                      " + log" if attach_log else "")
-            self.report_sent.emit(post_report(
-                REPORT_URL, content, images or None, log_tail() if attach_log else b""))
+            ok = post_report(REPORT_URL, content, images or None,
+                             log_tail() if attach_log else b"")
+            self.report_sent.emit(ok, kind)
 
-        def _on_report_sent(self, ok):
-            (log.info if ok else log.warning)(
-                "problem report %s", "sent" if ok else "could not be sent")
+        def _on_report_sent(self, ok, kind):
+            name = KIND_NAME.get(kind, "report")
+            (log.info if ok else log.warning)("%s %s", name, "sent" if ok else "could not be sent")
             if ok:
-                self._status("✓  Thanks, it was sent.", "good")
+                self._status(f"✓  {name[0].upper() + name[1:]} sent. Thanks!", "good")
             else:
-                self._status("Couldn't send it. Try again later.", "bad")
+                self._status(f"Couldn't send your {name}. Try again later.", "bad")
 
         # ------------------------------------------------------- updates
         def _check_updates(self, silent=False):
