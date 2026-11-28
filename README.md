@@ -37,8 +37,9 @@ every few minutes automatically.
 The app finds the game on its own. If it says the game isn't detected, use
 **Browse** to point it at your `RDR2.exe` once.
 
-**Hotkey:** click the hotkey box and press the keys you want, for example
-Ctrl+Shift+S. Esc cancels, Backspace removes it. F-keys and keys like Insert or
+**Solo Now hotkey:** pressing it does the same as the SOLO NOW button, even
+while you're in the game. To change it, click the box and press the keys you
+want, for example Ctrl+Shift+S. Esc cancels, Backspace removes it. F-keys and keys like Insert or
 Home work on their own; any other key needs Ctrl, Alt or Shift so it doesn't
 block that key in your game.
 

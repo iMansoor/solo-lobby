@@ -1075,7 +1075,8 @@ def build_app():
         QLabel#status { color: #b5b5b5; font-size: 14px; }
         QLabel#status[level="good"] { color: #ffffff; font-size: 15px; font-weight: 700; }
         QLabel#status[level="bad"] { color: #e0433b; font-size: 14px; }
-        QLabel#settitle { color: #e6e6e6; font-size: 14px; }
+        QLabel#settitle { color: #e6e6e6; font-family: DISPLAY; font-size: 19px;
+                  font-weight: normal; letter-spacing: 1px; }
         QComboBox#keepbox { min-height: 22px; max-height: 22px; }
         QPushButton#hkfield { background: #0e0e0e; border: 1px solid #2a2a2a;
                   border-radius: 4px; color: #dcdcdc; padding: 6px 10px;
@@ -1432,7 +1433,7 @@ def build_app():
             self.hk_field.recorded.connect(self._on_hk_recorded)
             self.hk_field.cancelled.connect(self._on_hk_cancelled)
             root.addLayout(self._setting_row(
-                "Hotkey", "Click the box, then press your keys", self.hk_field))
+                "Solo Now hotkey", "Click the box, then press your keys", self.hk_field))
 
             # ---- actions
             root.addSpacing(22)
@@ -1644,7 +1645,7 @@ def build_app():
                 self.hk_field.stop(self._hotkey_label())
                 self._apply_hotkey()
                 self._persist()
-                self._status("Hotkey removed.")
+                self._status("Solo Now hotkey removed.")
                 log.info("hotkey removed")
                 return
             problem = hotkey_check(vk, ctrl, alt, shift)
@@ -1665,7 +1666,7 @@ def build_app():
                 return
             self.hk_field.stop(combo)
             self._persist()
-            self._status(f"Hotkey set to {combo}.")
+            self._status(f"Solo Now hotkey set to {combo}.")
             log.info("hotkey set to %s", combo)
 
         def _status(self, text, level=""):
