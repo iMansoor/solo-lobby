@@ -639,8 +639,9 @@ def build_app():
                   font-size: 13px; font-weight: 600; }
         QPushButton#link:hover { color: #e74038; }
         QPushButton#outline { background: #0e0e0e; border: 1px solid #3a3a3a;
-                  border-radius: 4px; color: #e0e0e0; padding: 4px 11px;
-                  font-size: 13px; font-weight: 600; }
+                  border-radius: 4px; color: #e0e0e0; padding: 3px 12px;
+                  font-family: DISPLAY; font-size: 17px; font-weight: normal;
+                  letter-spacing: 1px; }
         QPushButton#outline:hover { border-color: #cb0101; color: #ffffff;
                   background: #141414; }
         QPushButton#outline:pressed { background: #1c1c1c; }

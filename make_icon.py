@@ -41,12 +41,32 @@ def png_bytes(size: int) -> bytes:
     return bytes(ba)
 
 
+def bmp_bytes(size: int) -> bytes:
+    """One icon image in the classic bitmap format (32-bit BGRA, bottom-up, plus
+    an empty AND mask). Every part of Windows can read this; some shell surfaces
+    (taskbar right-click menu, older dialogs) ignore PNG entries at small sizes
+    and fall back to a generic icon."""
+    img = source_image(size).convertToFormat(QImage.Format_ARGB32)
+    if img.width() != size or img.height() != size:
+        img = img.scaled(size, size, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+    row = size * 4
+    raw = bytes(img.constBits())                       # BGRA in memory on x86
+    stride = img.bytesPerLine()
+    pixels = b"".join(raw[y * stride: y * stride + row] for y in range(size - 1, -1, -1))
+    mask_row = ((size + 31) // 32) * 4
+    mask = b"\x00" * (mask_row * size)
+    header = struct.pack("<IiiHHIIiiII", 40, size, size * 2, 1, 32, 0,
+                         len(pixels) + len(mask), 0, 0, 0, 0)
+    return header + pixels + mask
+
+
 def build_ico(path: str) -> None:
-    pngs = [(s, png_bytes(s)) for s in SIZES]
-    header = struct.pack("<HHH", 0, 1, len(pngs))     # reserved, type=icon, count
-    offset = 6 + 16 * len(pngs)
+    # Classic bitmaps for the small sizes, PNG only for 256 (as Windows expects).
+    images = [(s, png_bytes(s) if s >= 256 else bmp_bytes(s)) for s in SIZES]
+    header = struct.pack("<HHH", 0, 1, len(images))   # reserved, type=icon, count
+    offset = 6 + 16 * len(images)
     entries, blob = b"", b""
-    for s, data in pngs:
+    for s, data in images:
         dim = 0 if s >= 256 else s                    # 0 means 256 in the ICO spec
         entries += struct.pack("<BBBBHHII", dim, dim, 0, 0, 1, 32, len(data), offset)
         offset += len(data)
