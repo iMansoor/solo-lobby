@@ -46,7 +46,11 @@ your connection automatically.
 
 ## Updates and problem reports
 
-- **Check for updates** tells you when a new version is available.
+- **Check for updates** finds new versions, and **Update now** installs them
+  inside the app: it downloads the new version, replaces the old one in the same
+  place, removes old copies of Solo Lobby from that folder, and restarts. Your
+  settings, taskbar pins and shortcuts keep working. (Coming from 1.0.0 or 1.1.0,
+  download 1.2.0 once from the release page; every update after that is in-app.)
 - **Report a problem** sends a short report from inside the app, with optional
   screenshots. The app's log, app version and Windows version are attached
   automatically. Names, user folders and the PC name are removed first.
