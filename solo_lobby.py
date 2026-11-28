@@ -581,12 +581,19 @@ def setup_logging() -> None:
     except Exception:
         pass
 
+    # A crash dump left by an earlier run is moved into the main log with the
+    # time it happened (crash.log itself has no timestamps), then cleared.
+    previous_crash = ""
+    crash = os.path.join(d, CRASH_NAME)
     try:
-        crash = os.path.join(d, CRASH_NAME)
-        if os.path.exists(crash) and os.path.getsize(crash) > 256 * 1024:
-            open(crash, "w").close()           # keep it small
+        if os.path.exists(crash) and os.path.getsize(crash) > 0:
+            when = time.strftime("%Y-%m-%d %H:%M:%S",
+                                 time.localtime(os.path.getmtime(crash)))
+            with open(crash, encoding="utf-8", errors="replace") as fh:
+                body = fh.read()[-20_000:].strip()
+            previous_crash = f"{when}\n{body}"
         import faulthandler
-        _CRASH_FILE = open(crash, "a", encoding="utf-8")
+        _CRASH_FILE = open(crash, "w", encoding="utf-8")      # start empty
         faulthandler.enable(file=_CRASH_FILE)
     except Exception:
         pass
@@ -604,9 +611,18 @@ def setup_logging() -> None:
     if unclean:
         log.warning("previous session did not close normally "
                     "(crash, force-close or power loss)")
+    if previous_crash:
+        log.error("the app crashed in a previous session at %s", previous_crash)
+
+
+_CLEAN_EXIT_DONE = False
 
 
 def mark_clean_exit() -> None:
+    global _CLEAN_EXIT_DONE
+    if _CLEAN_EXIT_DONE:
+        return
+    _CLEAN_EXIT_DONE = True
     try:
         log.info("exit: closed normally")
         os.remove(os.path.join(log_dir(), RUN_FLAG))
@@ -1114,7 +1130,6 @@ def build_app():
             self._cancel.set()
             self.rescue()
             firewall_delete()
-            mark_clean_exit()
             QApplication.instance().quit()
 
         # ------------------------------------------------------- settings
@@ -1586,7 +1601,6 @@ def build_app():
             self._cancel.set()
             self.rescue()
             firewall_delete()
-            mark_clean_exit()
             super().closeEvent(event)
 
     app = QApplication.instance() or QApplication(sys.argv)
@@ -1596,7 +1610,9 @@ def build_app():
     from PySide6.QtCore import QtMsgType, qInstallMessageHandler
 
     def _qt_message(mode, _context, message):
-        if mode != QtMsgType.QtDebugMsg:
+        # QThreadStorage notes are harmless shutdown chatter from the worker
+        # threads; leaving them out keeps reports readable.
+        if mode != QtMsgType.QtDebugMsg and not message.startswith("QThreadStorage"):
             log.warning("qt: %s", message)
     qInstallMessageHandler(_qt_message)
     app.setWindowIcon(app_icon())
@@ -1623,7 +1639,27 @@ def main() -> int:
     setup_logging()
     app, win = build_app()
     win.show()
-    return app.exec()
+    code = app.exec()
+
+    # The window is closed and the event loop has stopped. Finish the cleanup
+    # here, then leave immediately. Letting Python dismantle the Qt objects one
+    # by one at exit can abort on some PCs ("Fatal Python error: Aborted" right
+    # after a normal close), so that teardown is skipped on purpose.
+    try:
+        resume_all_and_unblock()           # never leave the game frozen/blocked
+    except Exception:
+        pass
+    mark_clean_exit()
+    release_instance_lock()
+    try:
+        import faulthandler
+        faulthandler.disable()
+        if _CRASH_FILE:
+            _CRASH_FILE.close()
+    except Exception:
+        pass
+    logging.shutdown()                     # flush the log to disk
+    os._exit(code)
 
 
 if __name__ == "__main__":
