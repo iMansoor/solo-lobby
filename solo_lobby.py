@@ -573,6 +573,42 @@ def undo_swap(exe: str) -> None:
         pass
 
 
+STARTED_SUFFIX = ".started"            # the new copy's "I'm alive" note
+
+
+def launch_new_copy(exe: str, args):
+    """Start `exe` as a brand-new, independent program. A packaged (PyInstaller)
+    app passes hidden variables to anything it starts; without clearing them the
+    new copy thinks it is a helper of this one and refuses to run ("parent
+    process has different executable"). PYINSTALLER_RESET_ENVIRONMENT is
+    PyInstaller's official switch for exactly this case."""
+    env = {k: v for k, v in os.environ.items()
+           if not k.upper().startswith(("_PYI_", "_MEI"))}
+    env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+    return subprocess.Popen([exe] + list(args), env=env, close_fds=True,
+                            creationflags=0x00000008 | 0x00000200)
+
+
+def remove_leftovers(exe: str) -> list:
+    """On any start: tidy files an interrupted update may have left next to the
+    app (<exe>.new / .started, and <exe>.old if it really is Solo Lobby)."""
+    removed = []
+    for suffix in (".new", STARTED_SUFFIX):
+        try:
+            os.remove(exe + suffix)
+            removed.append(os.path.basename(exe + suffix))
+        except Exception:
+            pass
+    old = exe + ".old"
+    if os.path.exists(old) and file_description(old) == APP_NAME:
+        try:
+            os.remove(old)
+            removed.append(os.path.basename(old))
+        except Exception:
+            pass
+    return removed
+
+
 def wait_for_pids(pids, timeout_ms: int = 15000) -> None:
     SYNCHRONIZE = 0x00100000
     _kernel32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
@@ -1815,25 +1851,46 @@ def build_app():
                     pass
                 self.update_done.emit(False, "couldn't replace the app file")
                 return
-            self.update_done.emit(True, "")
+
+            # Start the new copy and only close once it confirms it's running.
+            # It waits for this copy to close, then deletes the old file and
+            # stray duplicates. If it never confirms, undo everything.
+            marker = exe + STARTED_SUFFIX
+            try:
+                os.remove(marker)
+            except Exception:
+                pass
+            try:
+                proc = launch_new_copy(exe, [UPDATE_ARG, str(os.getpid()),
+                                             str(os.getppid())])
+            except Exception as exc:
+                undo_swap(exe)
+                self.update_done.emit(False, f"couldn't start the new version ({exc})")
+                return
+            deadline = time.time() + 30
+            while time.time() < deadline:
+                if os.path.exists(marker):
+                    self.update_done.emit(True, "")
+                    return
+                if proc.poll() is not None:
+                    break                      # it closed without confirming
+                time.sleep(0.2)
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                           capture_output=True, creationflags=CREATE_NO_WINDOW)
+            time.sleep(1.0)
+            undo_swap(exe)
+            for suffix in (STARTED_SUFFIX, ".new"):
+                try:
+                    os.remove(exe + suffix)
+                except Exception:
+                    pass
+            self.update_done.emit(False, "the new version didn't start")
 
         def _on_update_done(self, ok, reason):
-            exe = sys.executable
             if ok:
-                # Start the new copy (it waits for this one to close, then
-                # deletes the old file and stray duplicates), then close.
-                release_instance_lock()
-                try:
-                    subprocess.Popen(
-                        [exe, UPDATE_ARG, str(os.getpid()), str(os.getppid())],
-                        close_fds=True, creationflags=0x00000008 | 0x00000200)
-                    log.info("update installed, restarting")
-                    self._quit()
-                    return
-                except Exception as exc:
-                    undo_swap(exe)
-                    already_running()          # stay the single copy
-                    reason = f"couldn't start the new version ({exc})"
+                log.info("update installed, new version running; closing this one")
+                self._quit()
+                return
             log.warning("update failed: %s", reason)
             self._busy = False
             self._sync_buttons()
@@ -1880,6 +1937,10 @@ def main() -> int:
     updated = False
     if UPDATE_ARG in sys.argv[1:]:
         updated = True
+        try:                                   # tell the old copy we're alive
+            open(sys.executable + STARTED_SUFFIX, "w").close()
+        except Exception:
+            pass
         i = sys.argv.index(UPDATE_ARG)
         pids = [int(a) for a in sys.argv[i + 1:i + 3] if a.isdigit()]
         wait_for_pids(pids)
@@ -1892,11 +1953,17 @@ def main() -> int:
             "the system tray.")
         return 0
     setup_logging()
-    removed = []
-    if updated and getattr(sys, "frozen", False):
-        removed = cleanup_after_update(sys.executable)
-        log.info("updated to v%s; removed old copies: %s", APP_VERSION,
-                 ", ".join(removed) or "none")
+    if getattr(sys, "frozen", False):
+        if updated:
+            removed = cleanup_after_update(sys.executable)
+            remove_leftovers(sys.executable)
+            log.info("updated to v%s; removed old copies: %s", APP_VERSION,
+                     ", ".join(removed) or "none")
+        else:
+            leftovers = remove_leftovers(sys.executable)
+            if leftovers:
+                log.info("removed leftovers of an interrupted update: %s",
+                         ", ".join(leftovers))
     app, win = build_app()
     if updated:
         win.lbl_status.setText(f"Updated to v{APP_VERSION}.")
