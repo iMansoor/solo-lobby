@@ -1,7 +1,7 @@
 """Offline self-test for Solo Lobby's pure logic.
 
 Runs with no Qt and no Windows calls - version compare, the firewall commands,
-the recommended cut length, the problem-report body and images, and the hotkey
+the fixed cut length and bundled font, the problem-report body and images, and the hotkey
 helpers. Run:  py selftest.py
 """
 import sys
@@ -57,8 +57,12 @@ def case_firewall_commands():
 
 def case_cut_length():
     print("\nCASE: cut length")
-    check("12s is the recommended (most stable) cut", sl.RECOMMENDED_SECONDS, 12)
+    check("the cut is fixed at 12s", sl.CUT_SECONDS, 12)
     check("deep solo is gone", hasattr(sl, "deep_seconds"), False)
+    check("the bundled display font is present",
+          __import__("os").path.exists(sl.DISPLAY_FONT_FILE), True)
+    check("the font's license ships with it", __import__("os").path.exists(
+        __import__("os").path.join("assets", "fonts", "BebasNeue-OFL.txt")), True)
 
 
 def case_report_body():
@@ -111,7 +115,7 @@ def case_hotkey_helpers():
     check("a plain key reads back", sl.hotkey_text("F6", False, False, False), "F6")
     check("modifiers are spelled out",
           sl.hotkey_text("F6", True, True, False), "Ctrl+Alt+F6")
-    check("no key is an em dash", sl.hotkey_text("", False, False, False), "\u2014")
+    check("no key reads as None", sl.hotkey_text("", False, False, False), "None")
     check("F6 maps to its VK", sl.VK_KEYS["F6"], 0x75)
 
 

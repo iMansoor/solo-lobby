@@ -24,6 +24,9 @@ CMD = [
     "--name", "SoloLobby",
     "--icon", ICON,
     "--add-data", f"{ICON_PNG};assets",   # runtime window/tray icon
+    # display font (SIL OFL: its license text must ship alongside it)
+    "--add-data", f"{os.path.join(HERE, 'assets', 'fonts', 'BebasNeue-Regular.ttf')};assets/fonts",
+    "--add-data", f"{os.path.join(HERE, 'assets', 'fonts', 'BebasNeue-OFL.txt')};assets/fonts",
     "--clean",
     "--noconfirm",
     "solo_lobby.py",

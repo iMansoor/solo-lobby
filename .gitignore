@@ -13,3 +13,7 @@ secret_*.py
 # Cloudflare wrangler local cache / dev vars - never commit
 .wrangler/
 .dev.vars
+
+# Licensed font (Typodermic): local preview only, may NOT be redistributed
+assets/red-dead-redemption.zip
+assets/fonts/chinese_rocks.ttf

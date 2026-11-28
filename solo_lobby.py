@@ -13,10 +13,10 @@ both ported from the proven Solo Lobby in RDO Companion:
                            "not responding" detection, so freeze mode hides
                            that ghost window on a loop while it runs.
 
-Cut length: 12s is the recommended default and the most stable cut. It is
-long enough for the other players to time out and drop, but short enough that
-your own Rockstar session survives. Matchmaking slowly backfills the lobby
-afterwards, which is what "Keep me solo" (re-cut on a timer) is for.
+Cut length is fixed at 12s, the most stable value: long enough for the other
+players to time out and drop, short enough that your own Rockstar session
+survives. It is deliberately not a setting. Matchmaking slowly backfills the
+lobby afterwards, which is what "Keep me solo" (re-cut on a timer) is for.
 
 Tools that put you in a solo public session are against Rockstar's Terms of
 Service and can get the account banned - the app says so and does nothing
@@ -52,10 +52,10 @@ GAME_NAMES = {"rdr2.exe"}          # RDO runs as RDR2.exe too, so this covers bo
 CREATE_NO_WINDOW = 0x08000000
 RULE_OUT = "SoloLobby solo (out)"
 RULE_IN = "SoloLobby solo (in)"
-RECOMMENDED_SECONDS = 12   # the most stable cut; the default for new users
+CUT_SECONDS = 12   # fixed cut length: the most stable, tested value
 EVERY_CHOICES = [1, 2, 3, 5, 10]
 
-BLOCK_HINT = ("Blocks the game's UDP for a moment — the others drop, you "
+BLOCK_HINT = ("Blocks the game's UDP for a moment, so the others drop while you "
               "stay connected to Rockstar. Recommended.")
 FREEZE_HINT = ("Suspends the game instead. No admin needed, but it can "
                "occasionally crash RDR2.")
@@ -90,7 +90,7 @@ def report_body(description: str, version: str, winver: str, method: str,
     tags = (f"v{version} · {winver} · method={method} · "
             f"{'admin' if admin else 'non-admin'} · "
             f"RDR2 {'detected' if detected else 'not detected'}")
-    return f"**Solo Lobby — problem report**\n{desc}\n`{tags}`"
+    return f"**Solo Lobby problem report**\n{desc}\n`{tags}`"
 
 
 MAX_IMAGES = 3                     # per report
@@ -207,7 +207,7 @@ def hotkey_mods(ctrl: bool, alt: bool, shift: bool) -> int:
 
 def hotkey_text(key: str, ctrl: bool, alt: bool, shift: bool) -> str:
     if not key:
-        return "—"
+        return "None"
     parts = []
     if ctrl:
         parts.append("Ctrl")
@@ -523,6 +523,23 @@ def resource_path(rel: str) -> str:
     return os.path.join(base, rel)
 
 
+DISPLAY_FONT_FILE = os.path.join("assets", "fonts", "BebasNeue-Regular.ttf")
+
+
+def load_display_font() -> str:
+    """Register the bundled display font (Bebas Neue, SIL Open Font License, so
+    it may ship inside the app) and return its family for the stylesheet.
+    Falls back to Segoe UI if the file is missing."""
+    from PySide6.QtGui import QFontDatabase
+    path = resource_path(DISPLAY_FONT_FILE)
+    if os.path.exists(path):
+        fid = QFontDatabase.addApplicationFont(path)
+        fams = QFontDatabase.applicationFontFamilies(fid) if fid >= 0 else []
+        if fams:
+            return f"'{fams[0]}'"
+    return "'Segoe UI'"
+
+
 def app_icon():
     """The real app icon (assets/icon.png, made from appicon.png), falling back
     to the drawn mark if the file is missing."""
@@ -543,7 +560,7 @@ def build_app():
     from PySide6.QtGui import QAction, QFont, QIcon, QPixmap
     from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox,
                                    QComboBox, QFileDialog, QFrame, QHBoxLayout,
-                                   QLabel, QMenu, QPushButton, QSlider,
+                                   QLabel, QMenu, QPushButton,
                                    QSystemTrayIcon, QVBoxLayout, QWidget)
     import urllib.request
 
@@ -553,39 +570,38 @@ def build_app():
     THEME = """
         QWidget { background: #060606; color: #c6c6c6;
                   font-family: 'Segoe UI'; font-size: 13px; }
-        QLabel#title { color: #ededed;
-                  font-family: 'Rockwell','Georgia',serif;
-                  font-size: 27px; font-weight: 800; letter-spacing: 3px; }
+        QLabel#title { color: #ededed; font-family: DISPLAY;
+                  font-size: 36px; font-weight: normal; letter-spacing: 3px; }
         QFrame#redrule { background: #cb0101; border: none; }
         QLabel#tos { color: #e9e9e9; font-size: 12px; }
         QLabel#warn { color: #cb0101; font-size: 12px; }
-        QLabel#hdr { color: #8f8f8f; font-size: 11px; font-weight: 800;
-                  letter-spacing: 3px; }
+        QLabel#hdr { color: #8f8f8f; font-family: DISPLAY; font-size: 15px;
+                  font-weight: normal; letter-spacing: 3px; }
         QFrame#hair { background: #1c1c1c; border: none;
                   max-height: 1px; min-height: 1px; }
         QLabel#pill { font-size: 13px; font-weight: 700; }
         QLabel#path { color: #636363; font-size: 11px; }
-        QLabel#value { color: #ededed; font-size: 15px; font-weight: 800;
-                  font-family: 'Rockwell','Georgia',serif; }
+        QLabel#value { color: #ededed; font-family: DISPLAY; font-size: 20px;
+                  font-weight: normal; letter-spacing: 2px; }
         QLabel#status { color: #a9a9a9; font-size: 13px; }
         QLabel#keep { color: #7a7a7a; font-size: 12px; }
         QLabel#hint { color: #7a7a7a; font-size: 11px; }
         QLabel#ver { color: #555555; font-size: 11px; letter-spacing: 1px; }
         QPushButton#tab { background: transparent; border: none;
                   border-bottom: 2px solid transparent; color: #7c7c7c;
-                  padding: 8px 2px; font-size: 13px; font-weight: 700;
-                  letter-spacing: 2px; }
+                  padding: 6px 2px; font-family: DISPLAY; font-size: 19px;
+                  font-weight: normal; letter-spacing: 2px; }
         QPushButton#tab:hover { color: #dcdcdc; }
         QPushButton#tab:checked { color: #ffffff; border-bottom: 2px solid #cb0101; }
         QPushButton#go { background: #b3b3b3; border: none; border-radius: 4px;
-                  color: #0a0a0a; padding: 15px; font-size: 15px; font-weight: 800;
-                  letter-spacing: 3px; }
+                  color: #0a0a0a; padding: 12px; font-family: DISPLAY; font-size: 23px;
+                  font-weight: normal; letter-spacing: 3px; }
         QPushButton#go:hover { background: #c8c8c8; }
         QPushButton#go:pressed { background: #9a9a9a; }
         QPushButton#go:disabled { background: #1a1a1a; color: #565656; }
         QPushButton#send { background: #b3b3b3; border: none; border-radius: 4px;
-                  color: #0a0a0a; padding: 8px 22px; font-size: 12px; font-weight: 800;
-                  letter-spacing: 2px; }
+                  color: #0a0a0a; padding: 6px 22px; font-family: DISPLAY; font-size: 17px;
+                  font-weight: normal; letter-spacing: 2px; }
         QPushButton#send:hover { background: #c8c8c8; }
         QPushButton#send:pressed { background: #9a9a9a; }
         QPushButton#link:disabled { color: #4a4a4a; }
@@ -607,11 +623,6 @@ def build_app():
                   border: 1px solid #333333; background: #0e0e0e; }
         QCheckBox::indicator:hover { border-color: #555555; }
         QCheckBox::indicator:checked { background: #cb0101; border-color: #cb0101; }
-        QSlider::groove:horizontal { height: 4px; background: #222222; border-radius: 2px; }
-        QSlider::sub-page:horizontal { background: #cb0101; border-radius: 2px; }
-        QSlider::handle:horizontal { width: 15px; height: 15px; margin: -7px 0;
-                  border-radius: 7px; background: #dcdcdc; border: 1px solid #555555; }
-        QSlider::handle:horizontal:hover { background: #ffffff; }
     """
 
     class Window(QWidget):
@@ -624,7 +635,8 @@ def build_app():
             super().__init__()
             s = load_settings()
             self.method = s.get("method", "block")
-            self.seconds = int(s.get("seconds", RECOMMENDED_SECONDS))
+            # Fixed, not a setting: 12s is the proven cut.
+            self.seconds = CUT_SECONDS
             self.keep = bool(s.get("keep", False))
             self.every = int(s.get("every", 2))
             self.game_path = str(s.get("game_path", "") or "")
@@ -767,37 +779,6 @@ def build_app():
             root.addWidget(self._header("SETTINGS"))
             root.addSpacing(12)
 
-            drow = QHBoxLayout()
-            drow.setSpacing(12)
-            lbl_dur = QLabel("Cut length")
-            self.sld = QSlider(Qt.Horizontal)
-            self.sld.setRange(6, 40)
-            self.sld.setValue(self.seconds)
-            self.sld.valueChanged.connect(self._dur_changed)
-            self.lbl_dur_val = QLabel(f"{self.seconds}s")
-            self.lbl_dur_val.setObjectName("value")
-            self.lbl_dur_val.setFixedWidth(42)
-            self.lbl_dur_val.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-            drow.addWidget(lbl_dur)
-            drow.addWidget(self.sld, 1)
-            drow.addWidget(self.lbl_dur_val)
-            root.addLayout(drow)
-
-            rrow = QHBoxLayout()
-            self.lbl_rec = QLabel("")
-            self.lbl_rec.setObjectName("hint")
-            self.btn_rec = QPushButton(f"Use {RECOMMENDED_SECONDS}s")
-            self.btn_rec.setObjectName("link")
-            self.btn_rec.setCursor(Qt.PointingHandCursor)
-            self.btn_rec.clicked.connect(
-                lambda: self.sld.setValue(RECOMMENDED_SECONDS))
-            rrow.addWidget(self.lbl_rec, 1)
-            rrow.addWidget(self.btn_rec, 0)
-            root.addSpacing(4)
-            root.addLayout(rrow)
-            self._refresh_rec()
-
-            root.addSpacing(10)
             krow = QHBoxLayout()
             krow.setSpacing(10)
             self.chk_keep = QCheckBox("Keep me solo")
@@ -902,7 +883,7 @@ def build_app():
             if not QSystemTrayIcon.isSystemTrayAvailable():
                 return
             self._tray = QSystemTrayIcon(self._icon, self)
-            self._tray.setToolTip(f"{APP_NAME} — solo public session")
+            self._tray.setToolTip(f"{APP_NAME}: solo public session")
             menu = QMenu()
             act_show = QAction("Show window", self)
             act_show.triggered.connect(self._show_window)
@@ -936,7 +917,7 @@ def build_app():
             if not self._tray_hinted:
                 self._tray.showMessage(
                     APP_NAME,
-                    "Still running in the tray — your hotkey still works.",
+                    "Still running in the tray. Your hotkey still works.",
                     self._icon, 3500)
                 self._tray_hinted = True
 
@@ -963,7 +944,7 @@ def build_app():
         # ------------------------------------------------------- settings
         def _persist(self):
             save_settings({
-                "method": self.method, "seconds": self.seconds,
+                "method": self.method,
                 "keep": self.keep, "every": self.every,
                 "game_path": self.game_path, "hk_key": self.hk_key,
                 "hk_ctrl": self.hk_ctrl, "hk_alt": self.hk_alt, "hk_shift": self.hk_shift,
@@ -977,20 +958,6 @@ def build_app():
             self._persist()
             self._method_hint()
             self._refresh_admin()
-
-        def _dur_changed(self, v):
-            self.seconds = int(v)
-            self.lbl_dur_val.setText(f"{self.seconds}s")
-            self._refresh_rec()
-            self._persist()
-            self._sync_buttons()
-
-        def _refresh_rec(self):
-            on_rec = self.seconds == RECOMMENDED_SECONDS
-            self.lbl_rec.setText(
-                "Recommended — the most stable cut." if on_rec
-                else f"{RECOMMENDED_SECONDS}s is recommended — the most stable cut.")
-            self.btn_rec.setVisible(not on_rec)
 
         def _keep_toggled(self, on):
             self.keep = bool(on)
@@ -1014,7 +981,7 @@ def build_app():
 
         def _refresh_keep_label(self):
             self.lbl_keep.setText(
-                f"Keeping you solo — re-cutting every {self.every} min"
+                f"Keeping you solo. Re-cutting every {self.every} min."
                 if self.keep else "")
 
         def _select_key(self, key):
@@ -1159,7 +1126,7 @@ def build_app():
                 time.sleep(1.0)
             firewall_enable(False)
             self._rules_on = False
-            self.finished.emit("Done — you should be alone now.", "good")
+            self.finished.emit("Done. You should be alone now.", "good")
 
         def _do_freeze(self, seconds, pid):
             rc = suspend_pid(pid)
@@ -1185,7 +1152,7 @@ def build_app():
                 self.finished.emit("RESUME FAILED - the game may still be frozen.", "bad")
                 return
             self._held_pid = None
-            self.finished.emit("Done — you should be alone now.", "good")
+            self.finished.emit("Done. You should be alone now.", "good")
 
         def rescue(self):
             if self._held_pid is not None:
@@ -1352,7 +1319,7 @@ def build_app():
 
         def _on_report_sent(self, ok):
             self.lbl_status.setText(
-                "Thanks — your report was sent."
+                "Thanks, your report was sent."
                 if ok else "Could not send the report. Try again later.")
 
         # ------------------------------------------------------- updates
@@ -1411,6 +1378,9 @@ def build_app():
     font = QFont("Segoe UI")
     font.setPointSize(10)
     app.setFont(font)
+    # The stylesheet names the display font as DISPLAY; fill it in now that the
+    # app exists and the bundled font can be registered.
+    THEME = THEME.replace("DISPLAY", load_display_font())
     win = Window()
     return app, win
 
