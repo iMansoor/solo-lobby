@@ -385,9 +385,39 @@ def firewall_create(exe: str) -> bool:
     return a == 0 and b == 0
 
 
-def firewall_enable(on: bool) -> None:
-    _netsh(fw_enable_args("out", on))
-    _netsh(fw_enable_args("in", on))
+def firewall_enable(on: bool) -> bool:
+    """Switch both rules on or off. True only if Windows accepted both (netsh
+    fails if the rules no longer exist, e.g. another app removed them)."""
+    a = _netsh(fw_enable_args("out", on))
+    b = _netsh(fw_enable_args("in", on))
+    return a == 0 and b == 0
+
+
+def firewall_release() -> None:
+    """Make sure the game is never left blocked: switch the rules off, and if
+    that fails for any reason, delete them outright."""
+    if not firewall_enable(False):
+        firewall_delete()
+
+
+# One copy at a time: a second copy would clear the first one's firewall rules
+# at startup and both would fight over the hotkey.
+_INSTANCE_MUTEX = None
+
+
+def already_running() -> bool:
+    global _INSTANCE_MUTEX
+    _kernel32.CreateMutexW.restype = wintypes.HANDLE
+    _kernel32.CreateMutexW.argtypes = [wintypes.LPVOID, wintypes.BOOL, wintypes.LPCWSTR]
+    _INSTANCE_MUTEX = _kernel32.CreateMutexW(None, False, "Local\\SoloLobbySingleInstance")
+    return ctypes.get_last_error() == 183          # ERROR_ALREADY_EXISTS
+
+
+def release_instance_lock() -> None:
+    global _INSTANCE_MUTEX
+    if _INSTANCE_MUTEX:
+        _kernel32.CloseHandle(_INSTANCE_MUTEX)
+        _INSTANCE_MUTEX = None
 
 
 def firewall_delete() -> None:
@@ -675,12 +705,12 @@ def build_app():
             self._auto = QTimer(self)
             self._auto.timeout.connect(self._auto_fire)
 
-            self._apply_hotkey()
+            hotkey_ok = self._apply_hotkey()
             self._refresh_game()
             if self.keep:
                 self._start_auto()
             self._refresh_keep_label()
-            self.lbl_status.setText("Ready when you are.")
+            self.lbl_status.setText(self._hotkey_message(hotkey_ok))
             self._fit()
 
         def _fit(self):
@@ -994,7 +1024,7 @@ def build_app():
             self.hk_alt = self.chk_alt.isChecked()
             self.hk_shift = self.chk_shift.isChecked()
             self._persist()
-            self._apply_hotkey()
+            self.lbl_status.setText(self._hotkey_message(self._apply_hotkey()))
 
         def _pick_exe(self):
             path, _ = QFileDialog.getOpenFileName(
@@ -1005,21 +1035,30 @@ def build_app():
                 self._refresh_game()
 
         # --------------------------------------------------------- hotkey
-        def _apply_hotkey(self):
+        def _apply_hotkey(self) -> bool:
+            """Register the hotkey. False if another app already holds it, in
+            which case the user is told rather than left pressing a dead key."""
             try:
                 ctypes.windll.user32.UnregisterHotKey(int(self.winId()), HOTKEY_ID)
             except Exception:
                 pass
             if not self.hk_key:
-                return
+                return True
             vk = VK_KEYS.get(self.hk_key)
             if not vk:
-                return
+                return True
             mods = hotkey_mods(self.hk_ctrl, self.hk_alt, self.hk_shift)
             try:
-                ctypes.windll.user32.RegisterHotKey(int(self.winId()), HOTKEY_ID, mods, vk)
+                return bool(ctypes.windll.user32.RegisterHotKey(
+                    int(self.winId()), HOTKEY_ID, mods, vk))
             except Exception:
-                pass
+                return False
+
+        def _hotkey_message(self, ok: bool) -> str:
+            if ok:
+                return "Ready when you are."
+            combo = hotkey_text(self.hk_key, self.hk_ctrl, self.hk_alt, self.hk_shift)
+            return f"{combo} is used by another app. Pick a different hotkey."
 
         def nativeEvent(self, eventType, message):
             if eventType == b"windows_generic_MSG":
@@ -1070,8 +1109,11 @@ def build_app():
                                     else "START RDR2 FIRST")
 
         def _do_elevate(self):
+            release_instance_lock()            # let the elevated copy start
             if relaunch_as_admin():
                 self._quit()
+            else:
+                already_running()              # stay the single copy
 
         # -------------------------------------------------------- the cut
         def fire_normal(self):
@@ -1092,39 +1134,46 @@ def build_app():
                              daemon=True).start()
 
         def _run(self, seconds, method, pid, exe):
+            # Every path ends with exactly one `finished`, emitted only after the
+            # game is unblocked/resumed. The window clears `_busy` when it gets
+            # that signal, so a new cut can never overlap this one's cleanup.
             try:
                 if method == "block":
                     self._do_block(seconds, exe)
                 else:
                     self._do_freeze(seconds, pid)
             except Exception as exc:
-                self.finished.emit(f"error: {exc}", "bad")
-            finally:
                 try:
-                    if self._rules_on:
-                        firewall_enable(False)
-                        self._rules_on = False
+                    self.rescue()              # unblock / resume no matter what
                 except Exception:
                     pass
-                self._busy = False
+                self.finished.emit(f"Something went wrong: {exc}", "bad")
 
         def _do_block(self, seconds, exe):
             if not exe:
-                self.finished.emit("Cannot read the game path - try Freeze.", "bad")
+                self.finished.emit("Can't read the game's location. Try Freeze.", "bad")
                 return
-            if self._rules_for != exe:
-                if not firewall_create(exe):
-                    self.finished.emit("Could not create firewall rules - run as admin.", "bad")
-                    return
-                self._rules_for = exe
-            firewall_enable(True)
+            # Reuse the rules if they are still there; if switching them on
+            # fails (missing or changed), rebuild them once and try again.
+            ok = self._rules_for == exe and firewall_enable(True)
+            if not ok:
+                ok = firewall_create(exe) and firewall_enable(True)
+                self._rules_for = exe if ok else None
+            if not ok:
+                firewall_release()
+                self.finished.emit(
+                    "Couldn't turn on the network block. Try Freeze.", "bad")
+                return
             self._rules_on = True
             for i in range(seconds, 0, -1):
                 if self._cancel.is_set():
                     break
                 self.progress.emit(i, "Blocking")
                 time.sleep(1.0)
-            firewall_enable(False)
+            released = firewall_enable(False)
+            if not released:
+                firewall_delete()              # never leave the game blocked
+                self._rules_for = None
             self._rules_on = False
             self.finished.emit("Done. You should be alone now.", "good")
 
@@ -1159,7 +1208,7 @@ def build_app():
                 resume_pid(self._held_pid)
                 self._held_pid = None
             if self._rules_on:
-                firewall_enable(False)
+                firewall_release()
                 self._rules_on = False
 
         def _on_progress(self, remaining, verb):
@@ -1168,6 +1217,9 @@ def build_app():
             self.btn_go.setEnabled(False)
 
         def _on_finished(self, message, level):
+            # The cut is over by the time this arrives; mark it here too, so the
+            # button never stays stuck if this lands before the worker's cleanup.
+            self._busy = False
             self.lbl_status.setText(message)
             self._sync_buttons()
 
@@ -1386,6 +1438,13 @@ def build_app():
 
 
 def main() -> int:
+    if already_running():
+        from PySide6.QtWidgets import QApplication, QMessageBox
+        QApplication.instance() or QApplication(sys.argv)
+        QMessageBox.information(
+            None, APP_NAME,
+            "Solo Lobby is already running. Look for it in the system tray.")
+        return 0
     app, win = build_app()
     win.show()
     return app.exec()

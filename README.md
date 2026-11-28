@@ -39,6 +39,10 @@ The app finds the game on its own. If it says the game isn't detected, use
 Minimizing the app sends it to the system tray, and the hotkey keeps working from
 there.
 
+If the app is force-closed or your PC crashes in the middle of a cut, Red Dead
+Online may not connect properly afterwards. Open Solo Lobby once and it restores
+your connection automatically.
+
 ## Updates and problem reports
 
 - **Check for updates** tells you when a new version is available.
