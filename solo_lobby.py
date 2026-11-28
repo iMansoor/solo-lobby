@@ -60,6 +60,7 @@ BLOCK_HINT = ("Blocks the game's UDP for a moment, so the others drop while you 
 FREEZE_HINT = ("Pauses the game for 12 seconds instead. Don't click or press "
                "anything in the game until it's done, or it may crash.")
 FREEZE_DURING = "Hands off the game until the countdown ends."
+KEEP_HINT_OFF = "Re-cuts on a timer so you stay alone"
 TOS_WARNING = ("Solo-session tools break Rockstar's Terms of Service. Your "
                "account can be suspended or banned. Use at your own risk.")
 
@@ -1064,7 +1065,7 @@ def build_app():
         QFrame#redrule { background: #cb0101; border: none; }
         QLabel#tos { color: #e9e9e9; font-size: 13px; }
         QLabel#warn { color: #cb0101; font-size: 13px; }
-        QLabel#hdr { color: #ededed; font-family: DISPLAY; font-size: 17px;
+        QLabel#hdr { color: #ededed; font-family: DISPLAY; font-size: 21px;
                   font-weight: normal; letter-spacing: 3px; }
         QFrame#hair { background: #1c1c1c; border: none;
                   max-height: 1px; min-height: 1px; }
@@ -1083,12 +1084,11 @@ def build_app():
                   font-size: 14px; text-align: left; }
         QPushButton#hkfield:hover { border-color: #444444; }
         QPushButton#hkfield[recording="true"] { border-color: #cb0101; color: #ffffff; }
-        QLabel#keep { color: #8a8a8a; font-size: 13px; }
         QLabel#hint { color: #8a8a8a; font-size: 12px; }
         QLabel#ver { color: #6a6a6a; font-size: 12px; letter-spacing: 1px; }
         QPushButton#tab { background: transparent; border: none;
                   border-bottom: 2px solid transparent; color: #7c7c7c;
-                  padding: 6px 2px; font-family: DISPLAY; font-size: 21px;
+                  padding: 6px 0px; font-family: DISPLAY; font-size: 21px;
                   font-weight: normal; letter-spacing: 2px; }
         QPushButton#tab:hover { color: #dcdcdc; }
         QPushButton#tab:checked { color: #ffffff; border-bottom: 2px solid #cb0101; }
@@ -1423,8 +1423,8 @@ def build_app():
             self._select_keep()
             self.cmb_keep.currentIndexChanged.connect(self._keep_choice)
             root.addLayout(self._setting_row(
-                "Keep me solo", "Re-cuts on a timer so you stay alone",
-                self.cmb_keep))
+                "Keep me solo", KEEP_HINT_OFF, self.cmb_keep))
+            self.keep_hint = self._last_row_hint
 
             root.addSpacing(14)
             self.hk_field = HotkeyField()
@@ -1443,15 +1443,16 @@ def build_app():
             self.btn_go.clicked.connect(self.fire_normal)
             root.addWidget(self.btn_go)
 
-            root.addSpacing(12)
+            # One status line under the button. It always keeps room for one
+            # line (so the window doesn't jump), and wraps onto a second line
+            # for a long message instead of cutting it off.
+            root.addSpacing(10)
             self.lbl_status = QLabel("")
             self.lbl_status.setObjectName("status")
             self.lbl_status.setAlignment(Qt.AlignCenter)
+            self.lbl_status.setWordWrap(True)
+            self.lbl_status.setMinimumHeight(self.lbl_status.fontMetrics().height() + 2)
             root.addWidget(self.lbl_status)
-            self.lbl_keep = QLabel("")
-            self.lbl_keep.setObjectName("keep")
-            self.lbl_keep.setAlignment(Qt.AlignCenter)
-            root.addWidget(self.lbl_keep)
 
             # ---- admin prompt (hidden when elevated)
             self.admin_box = QWidget()
@@ -1469,7 +1470,7 @@ def build_app():
             root.addWidget(self.admin_box)
 
             # ---- footer
-            root.addSpacing(16)
+            root.addSpacing(12)
             foot = QHBoxLayout()
             foot.setSpacing(8)
             lbl_ver = QLabel(f"v{APP_VERSION}")
@@ -1581,6 +1582,7 @@ def build_app():
             row.addLayout(text, 1)
             control.setFixedSize(172, 36)
             row.addWidget(control, 0, Qt.AlignVCenter)
+            self._last_row_hint = h            # so a row can update its hint later
             return row
 
         def _select_keep(self):
@@ -1614,9 +1616,10 @@ def build_app():
             self.cmb_keep.setCurrentIndex(idx if idx >= 0 else 0)
 
         def _refresh_keep_label(self):
-            self.lbl_keep.setText(
-                f"Keeping you solo. Re-cutting every {self.every} min."
-                if self.keep else "")
+            # Shown in the setting's own hint, not as an extra line under the
+            # SOLO NOW button.
+            self.keep_hint.setText(f"On: re-cutting every {self.every} min"
+                                   if self.keep else KEEP_HINT_OFF)
 
         def _hotkey_label(self):
             return hotkey_text(self.hk_key, self.hk_ctrl, self.hk_alt, self.hk_shift)
@@ -1676,6 +1679,8 @@ def build_app():
             self.lbl_status.style().unpolish(self.lbl_status)
             self.lbl_status.style().polish(self.lbl_status)
             self.lbl_status.setText(text)
+            if hasattr(self, "btn_upd"):       # grow for a two-line message
+                self._fit()
 
         def _pick_exe(self):
             path, _ = QFileDialog.getOpenFileName(
