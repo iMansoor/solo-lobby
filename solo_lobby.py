@@ -1064,9 +1064,9 @@ def build_app():
         QFrame#redrule { background: #cb0101; border: none; }
         QLabel#tos { color: #e9e9e9; font-size: 13px; }
         QLabel#warn { color: #cb0101; font-size: 13px; }
-        QLabel#hdr { color: #8f8f8f; font-family: DISPLAY; font-size: 17px;
+        QLabel#hdr { color: #ededed; font-family: DISPLAY; font-size: 17px;
                   font-weight: normal; letter-spacing: 3px; }
-        QFrame#hair { background: #1c1c1c; border: none;
+        QFrame#hair { background: #cb0101; border: none;
                   max-height: 1px; min-height: 1px; }
         QLabel#pill { font-size: 14px; font-weight: 700; }
         QLabel#path { color: #6e6e6e; font-size: 12px; }
@@ -1075,7 +1075,7 @@ def build_app():
         QLabel#status { color: #b5b5b5; font-size: 14px; }
         QLabel#status[level="good"] { color: #ffffff; font-size: 15px; font-weight: 700; }
         QLabel#status[level="bad"] { color: #e0433b; font-size: 14px; }
-        QLabel#settitle { color: #e6e6e6; font-family: DISPLAY; font-size: 19px;
+        QLabel#settitle { color: #9a9a9a; font-family: DISPLAY; font-size: 19px;
                   font-weight: normal; letter-spacing: 1px; }
         QComboBox#keepbox { min-height: 22px; max-height: 22px; }
         QPushButton#hkfield { background: #0e0e0e; border: 1px solid #2a2a2a;
