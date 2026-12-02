@@ -91,5 +91,6 @@
  "tray.update": "v{v} is out. Click to see what's new.",
  "updated": "Updated to v{v}.",
  "already": "Solo Lobby is already running. Look for it in the taskbar or the system tray.",
- "status.showPath": "Show path"
+ "status.showPath": "Show path",
+ "keep.blockOnly": "Keep me solo works with Network Block only"
 }

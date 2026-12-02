@@ -1969,7 +1969,9 @@ def build_app():
             self.lang = LANG = "ar" if s.get("lang") == "ar" else "en"   # English by default
             self.method = s.get("method", "block") if s.get("method") in ("block", "freeze") else "block"
             self.seconds = CUT_SECONDS
-            self.keep = bool(s.get("keep", False))
+            # Keep me solo only works with Network Block: repeated freezes
+            # can crash the game.
+            self.keep = bool(s.get("keep", False)) and s.get("method", "block") != "freeze"
             every = int(s.get("every", 5) or 5)
             self.every = min(EVERY_CHOICES, key=lambda c: abs(c - every))
             self.game_path = str(s.get("game_path", "") or "")
@@ -2231,6 +2233,7 @@ def build_app():
             self.row_every, self.t_every = self._row(self.sel_every, indent=14)
             root.addWidget(self.row_every)
             self.row_every.setEnabled(self.keep)
+            self.row_keep.setEnabled(self.method == "block")
 
             # ---- SOLO NOW + its one message line
             self._gap(root, 16)
@@ -2307,6 +2310,8 @@ def build_app():
                                     (self.row_hk, "hotkey.title", "hotkey.desc"),
                                     (self.row_sound, "sound.title", "sound.desc")):
                 row.setToolTip(tr(tip) if tip else "")
+            if self.method == "freeze":
+                self.row_keep.setToolTip(tr("keep.blockOnly"))
             self.t_keep.setText(tr("keep.title"))
             self.t_every.setText(tr("keep.every"))
             self.t_hk.setText(tr("hotkey.title"))
@@ -2360,8 +2365,13 @@ def build_app():
                 self.tabs.set_current(0 if self.method == "block" else 1)
                 return
             self.method = "block" if i == 0 else "freeze"
+            self.row_keep.setEnabled(self.method == "block")
+            if self.method == "freeze" and self.keep:
+                self._set_keep(False)            # no repeated freezes
             self._persist()
             self._method_desc()
+            self.row_keep.setToolTip(tr("keep.blockOnly" if self.method == "freeze"
+                                        else "keep.desc"))
             log.info("method set to %s", self.method)
 
         def _keep_toggled(self):
@@ -2583,7 +2593,7 @@ def build_app():
                 self._set_state("idle")
 
         def _tick(self):
-            if self.keep and self._next_cut and not self._busy:
+            if self.keep and self.method == "block" and self._next_cut and not self._busy:
                 if time.time() >= self._next_cut:
                     self._next_cut = time.time() + self.every * 60
                     if self._pid:
@@ -2785,6 +2795,7 @@ def build_app():
             keep = QAction(tr("tray.keep") + "\t" + tr("tray.every", n=every), m)
             keep.setCheckable(True)
             keep.setChecked(self.keep)
+            keep.setEnabled(self.method == "block")
             keep.triggered.connect(lambda c: self._set_keep(bool(c)))
             m.addAction(keep)
             op = QAction(tr("tray.open"), m)

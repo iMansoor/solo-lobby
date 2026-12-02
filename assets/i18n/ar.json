@@ -5,7 +5,7 @@
  "status.running": "اللعبة تعمل",
  "status.stopped": "اللعبة لا تعمل",
  "status.browse": "تحديد",
- "status.noPath": "لم تظهر اللعبة؟ اضغط تغيير واختر ملف RDR2.exe.",
+ "status.noPath": "لم تظهر اللعبة؟ اضغط تحديد واختر ملف RDR2.exe.",
  "browse.title": "اختر ملف RDR2.exe",
  "browse.wrong": "هذا ليس ملف RDR2.exe",
  "solo.idle": "سولو الآن",
@@ -26,7 +26,7 @@
  "keep.desc": "يكرر القطع تلقائيًا حتى لا يدخل أحد",
  "keep.on": "مفعّل",
  "keep.off": "متوقف",
- "keep.every": "التكرار كل",
+ "keep.every": "قطع الاتصال كل",
  "keep.min": "{n}",
  "hotkey.title": "اختصار سولو الآن",
  "hotkey.desc": "اضغط على المربع ثم اضغط الزر الذي تريده",
@@ -91,5 +91,6 @@
  "tray.update": "تحديث جديد v{v}. اضغط لمعرفة الجديد.",
  "updated": "تم التحديث إلى v{v}.",
  "already": "Solo Lobby يعمل بالفعل. ابحث عنه في شريط المهام أو بجانب الساعة.",
- "status.showPath": "عرض مكان اللعبة"
+ "status.showPath": "عرض مكان اللعبة",
+ "keep.blockOnly": "السولو التلقائي يعمل مع قطع الاتصال فقط"
 }
