@@ -27,6 +27,8 @@ top right).
 - **"Do you want to allow this app to make changes?"**: click **Yes**. Solo
   Lobby needs administrator rights to briefly block the game's connection to
   other players.
+- A short warning about Rockstar's Terms of Service appears once. Click
+  **GOT IT**.
 
 ---
 
@@ -35,8 +37,8 @@ top right).
 1. **Start Red Dead Online** and join a public session (Free Roam).
 2. **Open Solo Lobby.** Under **STATUS** it should say **RDR2 is running**.
 3. **Press SOLO NOW** (or **F6** while you're in the game).
-4. Wait 12 seconds. When you see
-   **✓ You should be in a solo lobby now.**, the other players should be gone.
+4. Wait 12 seconds. When the button says **YOU'RE SOLO**, the other players
+   should be gone.
 
 That's all you need. The sections below explain the rest of the app.
 
@@ -50,7 +52,7 @@ Shows whether the game is running. Click **Show path** to see where it's
 installed.
 
 - **RDR2 is running**: you're ready.
-- **RDR2 not detected**: start the game first. If the game is open and it
+- **RDR2 is not running**: start the game first. If the game is open and it
   still says this, click **BROWSE** and pick your `RDR2.exe` once. The app
   remembers it.
 
@@ -98,6 +100,8 @@ a button for a short explanation.
   **Open Solo Lobby** and **Quit**.
 - To quit completely, **right-click the tray icon** and choose **Quit**.
 - Minimizing keeps the window on the taskbar as usual.
+- Only one copy of Solo Lobby runs at a time. Opening it again just brings the
+  open window back.
 
 ### Updates
 
@@ -134,7 +138,7 @@ are removed first. Suggestions only include the app version.
 
 ## Troubleshooting
 
-**It says "RDR2 not detected" but the game is open.**
+**It says "RDR2 is not running" but the game is open.**
 Click **BROWSE** and pick `RDR2.exe` from your game folder (for example
 `...\Red Dead Redemption 2\RDR2.exe`).
 
