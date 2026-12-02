@@ -89,6 +89,8 @@ a button for a short explanation.
 - **KEEP ME SOLO**: other players slowly join back over time. Turn it on and
   the app repeats the cut automatically to keep the lobby empty. Use the
   arrows next to **EVERY** to pick how often: 2, 5, 10 or 15 minutes.
+  It works with **Network Block** only, because freezing the game again and
+  again can make it crash.
 
 ### Running in the background
 
