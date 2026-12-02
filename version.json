@@ -4,19 +4,17 @@
   "exe": "https://github.com/iMansoor/solo-lobby/releases/download/v1.5.0/SoloLobby.exe",
   "sha256": "7e5683fdf519e43ce68cc4cb00caa4e2b4492778413f0d2c3b718a365700b535",
   "notes": [
-    "New look: cleaner, fixed layout that never jumps around.",
-    "Arabic language: switch with EN | عربي at the top right.",
-    "Pick the method with two big buttons, and turn settings on or off with switches.",
-    "Hotkey sound is off by default, and the game path is hidden until you click Show path.",
-    "Smaller tray menu, simpler Report or suggest window, and a new app icon.",
-    "Only one copy of Solo Lobby can run at a time."
+    "Brand new design.",
+    "Arabic language support.",
+    "New hotkey sound option.",
+    "Simpler report and suggestion window.",
+    "Bug fixes and improvements."
   ],
   "notes_ar": [
-    "شكل جديد: واجهة أنظف وثابتة لا تتحرك.",
-    "دعم اللغة العربية: بدّل من EN | عربي أعلى اليمين.",
-    "اختر الطريقة بزرين كبيرين، وشغّل الإعدادات أو أوقفها بمفاتيح تبديل.",
-    "صوت الاختصار مغلق افتراضيًا، ومكان اللعبة مخفي حتى تضغط عرض مكان اللعبة.",
-    "قائمة أصغر بجانب الساعة، ونافذة أبسط للمشاكل والاقتراحات، وأيقونة جديدة.",
-    "لا يمكن تشغيل أكثر من نسخة واحدة من Solo Lobby."
+    "تصميم جديد بالكامل.",
+    "دعم اللغة العربية.",
+    "خيار جديد لصوت الاختصار.",
+    "نافذة أبسط للمشاكل والاقتراحات.",
+    "إصلاحات وتحسينات."
   ]
 }
