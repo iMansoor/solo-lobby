@@ -27,9 +27,50 @@ const hits = new Map();
 
 const reply = (text, status) => new Response(text, { status });
 
+// GitHub repo webhook -> Discord. GitHub signs each delivery with the shared
+// secret GITHUB_SECRET; only signed deliveries are forwarded, to Discord's
+// GitHub-compatible endpoint (webhook URL + "/github"), which formats them.
+const GITHUB_EVENTS = new Set(["issues", "issue_comment", "pull_request",
+  "pull_request_review", "pull_request_review_comment", "release", "discussion",
+  "discussion_comment", "star", "watch", "fork", "ping"]);
+
+async function verifyGithub(secret, body, header) {
+  if (!secret || !header || !header.startsWith("sha256=")) return false;
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret),
+    { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const mac = new Uint8Array(await crypto.subtle.sign("HMAC", key, body));
+  const hex = [...mac].map((b) => b.toString(16).padStart(2, "0")).join("");
+  const want = header.slice(7);
+  if (hex.length !== want.length) return false;
+  let diff = 0;
+  for (let i = 0; i < hex.length; i++) diff |= hex.charCodeAt(i) ^ want.charCodeAt(i);
+  return diff === 0;
+}
+
+async function github(request, env) {
+  const body = await request.arrayBuffer();
+  if (body.byteLength > 1024 * 1024) return reply("Too large", 413);
+  if (!(await verifyGithub(env.GITHUB_SECRET, body,
+                           request.headers.get("X-Hub-Signature-256")))) {
+    return reply("Forbidden", 403);
+  }
+  const event = request.headers.get("X-GitHub-Event") || "";
+  if (!GITHUB_EVENTS.has(event)) return new Response(null, { status: 204 });
+  const up = await fetch(env.DISCORD_WEBHOOK.replace(/\/+$/, "") + "/github", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-GitHub-Event": event },
+    body,
+  });
+  return up.ok ? new Response(null, { status: 204 }) : reply("Upstream error", 502);
+}
+
 export default {
   async fetch(request, env) {
     if (request.method !== "POST") return reply("Not found", 404);
+    if (new URL(request.url).pathname === "/github") {
+      if (!env.DISCORD_WEBHOOK) return reply("Relay not configured", 500);
+      return github(request, env);
+    }
     if (request.headers.get("X-SoloLobby") !== "1") return reply("Forbidden", 403);
     if (!env.DISCORD_WEBHOOK) return reply("Relay not configured", 500);
 
