@@ -140,3 +140,6 @@ QCheckBox { color: $text-2; spacing: 8px; font-size: 12px; background: transpare
 QCheckBox::indicator { width: 14px; height: 14px; border: 1px solid $outline; border-radius: 2px; background: #111111; }
 QCheckBox::indicator:hover { border-color: $text; }
 QCheckBox::indicator:checked { background: $red; border-color: $red-border; }
+
+QFrame#warnbar { background: #1A1405; border: 1px solid #5C4A14; border-radius: 2px; }
+QLabel#warntext { background: transparent; color: $text; font-size: 12px; }

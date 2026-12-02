@@ -2133,6 +2133,32 @@ def build_app():
             hh.addWidget(sw, 0, Qt.AlignTop)
             root.addWidget(head)
 
+            # ---- Terms of Service warning: a bar at the top until GOT IT
+            self.warn_bar = QFrame()
+            self.warn_bar.setObjectName("warnbar")
+            self.warn_bar.setFixedHeight(78)
+            wb = QHBoxLayout(self.warn_bar)
+            wb.setContentsMargins(14, 10, 12, 10)
+            wb.setSpacing(12)
+            wb.addWidget(Triangle(16), 0, Qt.AlignVCenter)
+            self.warn_text = QLabel()
+            self.warn_text.setObjectName("warntext")
+            self.warn_text.setWordWrap(True)
+            wb.addWidget(self.warn_text, 1)
+            self.warn_ok = QPushButton()
+            self.warn_ok.setObjectName("primarysm")
+            self.warn_ok.setFixedSize(78, 30)
+            self.warn_ok.setCursor(Qt.PointingHandCursor)
+            self.warn_ok.clicked.connect(self._dismiss_tos)
+            wb.addWidget(self.warn_ok, 0, Qt.AlignVCenter)
+            self.warn_gap = QWidget()
+            self.warn_gap.setFixedHeight(12)
+            root.addWidget(self.warn_gap)
+            root.addWidget(self.warn_bar)
+            if self.warn_dismissed:
+                self.warn_bar.hide()
+                self.warn_gap.hide()
+
             # ---- STATUS
             self._gap(root)
             self.hdr_status = SectionHeader()
@@ -2263,6 +2289,8 @@ def build_app():
 
         def _retranslate(self):
             ar = rtl()
+            self.warn_text.setText(para(tr("warn.text")))
+            self.warn_ok.setText(tr("warn.ok"))
             for b, code in ((self.btn_en, "en"), (self.btn_ar, "ar")):
                 b.setProperty("active", code == self.lang)
                 repolish(b)
@@ -2300,42 +2328,16 @@ def build_app():
             self._fit()
 
         # --------------------------------------------------------- warning
-        def _show_tos(self):
-            """The Terms of Service warning, once, in its own small window."""
-            if self.warn_dismissed:
-                return
-            dlg = QDialog(self)
-            dlg.setWindowTitle(APP_NAME)
-            dlg.setWindowIcon(self._icon)
-            dlg.setStyleSheet(make_qss())
-            dlg.setFixedWidth(380)
-            v = QVBoxLayout(dlg)
-            v.setContentsMargins(24, 22, 24, 18)
-            v.setSpacing(16)
-            row = QHBoxLayout()
-            row.setSpacing(12)
-            tri = QVBoxLayout()
-            tri.setContentsMargins(0, 3, 0, 0)
-            tri.addWidget(Triangle(16))
-            tri.addStretch(1)
-            row.addLayout(tri)
-            text = QLabel(para(tr("warn.text")))
-            text.setObjectName("note")
-            text.setWordWrap(True)
-            row.addWidget(text, 1)
-            v.addLayout(row)
-            b = QHBoxLayout()
-            b.addStretch(1)
-            ok = QPushButton(tr("warn.ok"))
-            ok.setObjectName("primarysm")
-            ok.setFixedHeight(32)
-            ok.setCursor(Qt.PointingHandCursor)
-            ok.clicked.connect(dlg.accept)
-            b.addWidget(ok)
-            v.addLayout(b)
-            dlg.exec()
+        def _dismiss_tos(self):
+            """GOT IT: hide the warning bar for good; the window gets shorter
+            by exactly the bar's height, once."""
+            h = self.warn_bar.height() + self.warn_gap.height()
+            self.warn_bar.hide()
+            self.warn_gap.hide()
             self.warn_dismissed = True
             self._persist()
+            if getattr(self, "_sized", False):
+                self.setFixedSize(self.width(), self.height() - h)
 
         # -------------------------------------------------------- settings
         def _persist(self):
@@ -3476,8 +3478,6 @@ def main() -> int:
     if updated:
         win._message("✓  " + tr("updated", v=APP_VERSION), "good")
     win.show()
-    from PySide6.QtCore import QTimer
-    QTimer.singleShot(400, win._show_tos)
     code = app.exec()
 
     # The window is closed and the event loop has stopped. Finish the cleanup
