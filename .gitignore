@@ -1,6 +1,7 @@
 # build output
 build/
 dist/
+dist_*/
 *.spec
 __pycache__/
 *.pyc

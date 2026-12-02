@@ -58,6 +58,13 @@ CMD = [
     # display font (SIL OFL: its license text must ship alongside it)
     "--add-data", f"{os.path.join(HERE, 'assets', 'fonts', 'BebasNeue-Regular.ttf')};assets/fonts",
     "--add-data", f"{os.path.join(HERE, 'assets', 'fonts', 'BebasNeue-OFL.txt')};assets/fonts",
+    # all other fonts (Inter, Cairo: SIL OFL, licences included),
+    # the stylesheet and the English/Arabic text
+    *[x for f in ("Inter-Regular.ttf", "Inter-SemiBold.ttf", "Inter-Bold.ttf", "Inter-OFL.txt",
+                  "Cairo-Regular.ttf", "Cairo-Bold.ttf", "Cairo-OFL.txt")
+      for x in ("--add-data", f"{os.path.join(HERE, 'assets', 'fonts', f)};assets/fonts")],
+    "--add-data", f"{os.path.join(HERE, 'assets', 'ui.qss')};assets",
+    "--add-data", f"{os.path.join(HERE, 'assets', 'i18n')};assets/i18n",
     "--clean",
     "--noconfirm",
     "solo_lobby.py",

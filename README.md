@@ -4,6 +4,8 @@
 collecting and missions in a public session without other players around.
 
 Solo Lobby is a small Windows app. It only acts on your own game, on your own PC.
+It's available in **English** and **Arabic** (switch with **EN | عربي** at the
+top right).
 
 > ⚠️ **Please read first:** putting yourself in a solo public session goes
 > against Rockstar's Terms of Service and could get your account suspended or
@@ -44,7 +46,8 @@ That's all you need. The sections below explain the rest of the app.
 
 ### STATUS
 
-Shows whether the game is running and where it's installed.
+Shows whether the game is running. Click **Show path** to see where it's
+installed.
 
 - **RDR2 is running**: you're ready.
 - **RDR2 not detected**: start the game first. If the game is open and it
@@ -54,6 +57,9 @@ Shows whether the game is running and where it's installed.
 ### METHOD
 
 How the other players are removed. You can switch at any time.
+
+Click one of the two buttons; the selected one is outlined in white. Hover over
+a button for a short explanation.
 
 - **NETWORK BLOCK** (recommended): blocks the game's connection to other
   players for 12 seconds. They drop out, while you stay connected to
@@ -65,9 +71,6 @@ How the other players are removed. You can switch at any time.
 
 ### SETTINGS
 
-- **KEEP ME SOLO**: other players slowly join back over time. Pick
-  **Every 2 min** (or another interval) and the app repeats the cut
-  automatically to keep the lobby empty. Pick **Off** to stop.
 - **SOLO NOW HOTKEY**: a key that does the same as the SOLO NOW button, and it
   works while you're in the game, so you don't need to switch windows. The
   default is **F6**. To change it:
@@ -79,6 +82,11 @@ How the other players are removed. You can switch at any time.
   needs Ctrl, Alt or Shift with it, so it doesn't stop that key working in the
   game. If another app already uses the keys you pick, Solo Lobby tells you and
   keeps your old hotkey.
+- **HOTKEY SOUND**: plays a short sound when you use the hotkey, so you know
+  it worked without leaving the game. Off by default.
+- **KEEP ME SOLO**: other players slowly join back over time. Turn it on and
+  the app repeats the cut automatically to keep the lobby empty. Use the
+  arrows next to **EVERY** to pick how often: 2, 5, 10 or 15 minutes.
 
 ### Running in the background
 
@@ -86,19 +94,22 @@ How the other players are removed. You can switch at any time.
   **system tray** (the small icons next to the clock), so your hotkey and Keep
   me solo keep working while you play.
 - To bring the window back, click the tray icon or just open Solo Lobby again.
+- Right-click the tray icon for a small menu: **SOLO NOW**, **Keep me solo**,
+  **Open Solo Lobby** and **Quit**.
 - To quit completely, **right-click the tray icon** and choose **Quit**.
 - Minimizing keeps the window on the taskbar as usual.
 
 ### Updates
 
-The app checks for updates on its own. When there's a new version:
+The app checks for updates on its own and shows the result at the bottom of
+the window. When there's a new version:
 
-- A **red dot** appears next to the **UPDATE AVAILABLE** button, and Windows
-  shows a notification once.
-- Click it to see **What's new**, then press **UPDATE NOW**.
-- The app downloads the new version, replaces the old one in the same place,
-  removes any old copies of Solo Lobby from that folder, and restarts. Your
-  settings, taskbar pins and shortcuts keep working.
+- The bottom bar says **vX.X.X IS OUT**, and Windows shows a notification once.
+  Click **What's new** to see the changes.
+- Press **UPDATE**. A progress bar shows the download.
+- When it says **READY**, press **RESTART**. The app replaces itself in the
+  same place and opens again. Your settings, taskbar pins and shortcuts keep
+  working. If you just quit instead, the update installs on exit.
 
 *Coming from version 1.0.0 or 1.1.0? Download the latest version once from the
 release page. Every update after that installs from inside the app.*
@@ -112,7 +123,8 @@ the app.
 - Write what happened or what you'd like.
 - You can add up to 3 screenshots: take one with **Win+Shift+S**, then press
   **Paste screenshot**, or use **+ Attach image**.
-- Press **SEND**. It goes straight to the developer; no account needed.
+- Press **SEND**. It goes straight to the developer; no account needed. The
+  button shows **✓ SENT** and the window closes.
 
 Problem reports automatically include the app's log, the app version and the
 Windows version, which helps find the cause. Your name, user folder and PC name
@@ -173,5 +185,8 @@ suggestions to Discord. It runs separately and isn't part of the app.
 
 ## Credits
 
-Display font: [Bebas Neue](https://github.com/dharmatype/Bebas-Neue) by Dharma
-Type, used under the SIL Open Font License (`assets/fonts/BebasNeue-OFL.txt`).
+Fonts, all used under the SIL Open Font License (licences in `assets/fonts/`):
+
+- [Bebas Neue](https://github.com/dharmatype/Bebas-Neue) by Dharma Type
+- [Inter](https://github.com/rsms/inter) by Rasmus Andersson
+- [Cairo](https://github.com/Gue3bara/Cairo) by Mohamed Gaber

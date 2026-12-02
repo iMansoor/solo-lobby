@@ -5,6 +5,10 @@ the fixed cut length and bundled font, the problem-report body and images, and t
 helpers. Run:  py selftest.py
 """
 import sys
+try:
+    sys.stdout.reconfigure(encoding="utf-8")
+except Exception:
+    pass
 
 import solo_lobby as sl
 
@@ -59,8 +63,25 @@ def case_cut_length():
     print("\nCASE: cut length")
     check("the cut is fixed at 12s", sl.CUT_SECONDS, 12)
     check("deep solo is gone", hasattr(sl, "deep_seconds"), False)
-    check("the bundled display font is present",
-          __import__("os").path.exists(sl.DISPLAY_FONT_FILE), True)
+    import os as _os, json as _json
+    for f in ("BebasNeue-Regular.ttf", "Inter-Regular.ttf", "Cairo-Regular.ttf", "Inter-OFL.txt", "Cairo-OFL.txt"):
+        check(f"font file {f} is bundled", _os.path.exists(_os.path.join("assets", "fonts", f)), True)
+    en = _json.load(open(_os.path.join("assets", "i18n", "en.json"), encoding="utf-8"))
+    ar = _json.load(open(_os.path.join("assets", "i18n", "ar.json"), encoding="utf-8"))
+    check("en and ar have the same keys", sorted(en) == sorted(ar), True)
+    check("no long dashes in the UI text",
+          any("—" in v for v in list(en.values()) + list(ar.values())), False)
+    check("Arabic-Indic digits", sl.ar_num("12:05"), "١٢:٠٥")
+    check("Arabic minutes word (5)", sl.ar_minutes(5), "دقائق")
+    check("Arabic minutes word (15)", sl.ar_minutes(15), "دقيقة")
+    check("Latin runs are isolated", sl.isolate_latin("بـ Rockstar."),
+          "بـ ⁨Rockstar.⁩")
+    sl.load_strings(_os.path.join("assets", "i18n"))
+    sl.LANG = "ar"
+    check("tr fills values in Arabic", sl.tr("footer.available", v="1.5.1"),
+          "تحديث جديد ⁨v1.5.1⁩")
+    sl.LANG = "en"
+    check("tr in English", sl.tr("solo.working", n=7), "DROPPING PLAYERS… 7")
     check("the font's license ships with it", __import__("os").path.exists(
         __import__("os").path.join("assets", "fonts", "BebasNeue-OFL.txt")), True)
 

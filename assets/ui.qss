@@ -1,0 +1,142 @@
+/* Solo Lobby: one stylesheet. $names are design tokens and per-language
+   values, filled in by make_qss() in solo_lobby.py. Sharp corners (0-2px),
+   black, white, one red, amber only for warnings. */
+
+QWidget { background: $bg; color: $text; font-family: $body; font-size: 13px; }
+QToolTip { background: #000000; color: $text; border: 1px solid $outline;
+           padding: 4px 6px; font-family: $body; font-size: 12px; }
+
+/* header */
+QLabel#wordmark { font-family: $bebas; font-size: 46px; color: $text; letter-spacing: 2px; }
+QPushButton#langbtn { background: transparent; border: none; border-bottom: 2px solid transparent;
+           border-radius: 0px; color: $text-3; padding: 2px 1px 2px 1px; font-size: 13px; font-weight: 700; }
+QPushButton#langbtn[lang="ar"] { font-family: $cairo; }
+QPushButton#langbtn[lang="en"] { font-family: $inter; }
+QPushButton#langbtn:hover { color: $text; }
+QPushButton#langbtn[active="true"] { color: $text; border-bottom: 2px solid $red-brush; }
+QPushButton#langbtn:focus { color: $text; border-bottom: 2px solid $text; }
+QFrame#langsep { background: #3a3a3a; border: none; }
+
+/* sections */
+QLabel#section { font-family: $display; font-size: $fs_section; color: $text; letter-spacing: $ls2; }
+QFrame#rule { background: $rule; border: none; }
+QFrame#rowline { background: $row-line; border: none; }
+
+/* status */
+QLabel#gamestate { font-size: 14px; font-weight: 600; color: $text; }
+QLabel#gamestate[off="true"] { color: $text-3; }
+QLabel#path { color: $text-3; font-size: 11px; font-family: $inter; }
+
+/* hint under SOLO NOW */
+QLabel#hint { color: $text-2; font-size: 12px; }
+QLabel#hint[level="bad"] { color: $red-text; }
+QLabel#hint[level="good"] { color: $text; font-weight: 700; }
+
+/* buttons */
+QPushButton#ghost { background: transparent; border: 1px solid $outline; border-radius: 2px;
+           color: $text; padding: 4px 12px; font-family: $display; font-size: $fs_ghost;
+           letter-spacing: $ls1; }
+QPushButton#ghost:hover { border-color: $text; }
+QPushButton#ghost:focus { border: 2px solid $text; padding: 3px 11px; }
+QPushButton#ghost:disabled { color: #555555; border-color: #222222; }
+
+QPushButton#primarysm { background: $red; border: 1px solid $red-border; border-radius: 2px;
+           color: #ffffff; padding: 4px 14px; font-family: $display; font-size: $fs_ghost;
+           letter-spacing: $ls1; }
+QPushButton#primarysm:hover { background: #c4141e; }
+QPushButton#primarysm:focus { border: 2px solid $text; padding: 3px 13px; }
+QPushButton#primarysm:disabled { background: $disabled-bg; color: $disabled-fg; border-color: #262626; }
+
+QPushButton#iconbtn { background: transparent; border: 1px solid $outline; border-radius: 2px; padding: 0px; }
+QPushButton#iconbtn:hover { border-color: $text; }
+QPushButton#iconbtn:focus { border: 2px solid $text; }
+
+QPushButton#link { background: transparent; border: none; color: $red-text; font-size: 12px;
+           padding: 0px; text-align: left; }
+QPushButton#link:hover { color: #ff6b75; }
+QPushButton#link:focus { color: #ff6b75; text-decoration: underline; }
+
+QPushButton#tab { background: transparent; border: 2px solid transparent; border-radius: 0px;
+           color: $text-3; padding: 0px 2px; font-family: $display; font-size: $fs_tab;
+           letter-spacing: $ls1; }
+QPushButton#tab:hover { color: $text; }
+QPushButton#tab:checked { color: $text; }
+QPushButton#tab:focus { border: 2px solid $text; }
+QPushButton#tab:disabled { color: #4a4a4a; }
+QPushButton#tab:checked:disabled { color: $text-2; }
+
+/* settings */
+QLabel#settitle { font-family: $display; font-size: $fs_set; color: $text; letter-spacing: $ls1; }
+QLabel#settitle:disabled { color: #4a4a4a; }
+QPushButton#arrow { background: transparent; border: 1px solid $arrow-border; border-radius: 2px;
+           color: $text-3; font-family: $inter; font-size: 17px; padding: 0px 0px 3px 0px; }
+QPushButton#arrow:hover { border-color: $text; color: $text; }
+QPushButton#arrow:focus { border: 2px solid $text; color: $text; }
+QLabel#selval { font-family: $display; font-size: $fs_sel; color: $text; letter-spacing: $ls1; }
+QPushButton#keyfield { background: #111111; border: 1px solid $arrow-border; border-radius: 2px;
+           color: $text; font-family: $inter; font-size: 14px; font-weight: 600; }
+QPushButton#keyfield:hover { border-color: #555555; }
+QPushButton#keyfield:focus { border: 2px solid $text; }
+QPushButton#keyfield[recording="true"] { border: 1px solid $red-brush; color: $text;
+           font-family: $display; font-size: $fs_sel; font-weight: normal; letter-spacing: $ls1; }
+
+/* footer */
+QLabel#fver { font-family: $inter; font-size: 11px; color: #5A5A5A; }
+QLabel#ftitle { font-family: $display; font-size: $fs_ftitle; color: $text; letter-spacing: $ls1; }
+QLabel#fsub { color: $text-3; font-size: 12px; }
+QLabel#fpct { color: $text-2; font-family: $inter; font-size: 12px; font-weight: 600; }
+QLabel#fcheck { color: $text; font-size: 14px; font-weight: 700; }
+QProgressBar { background: #1c1c1c; border: none; border-radius: 0px;
+           min-height: 3px; max-height: 3px; }
+QProgressBar::chunk { background: $red-brush; }
+
+/* dialogs */
+QLabel#dlgtitle { font-family: $display; font-size: $fs_dlg; color: $text; letter-spacing: $ls2; }
+QLabel#dlgver { color: $text-3; font-size: 12px; }
+QLabel#note { color: $text-2; font-size: 13px; }
+QLabel#dlgnote { color: $text-2; font-size: 12px; }
+QLabel#dlgnote[level="bad"] { color: $red-text; }
+QLabel#dlgnote[level="good"] { color: $text; font-weight: 700; }
+QPlainTextEdit { background: #111111; border: 1px solid $arrow-border; border-radius: 2px;
+           color: $text; padding: 6px; font-size: 13px;
+           selection-background-color: $red; selection-color: #ffffff; }
+QPlainTextEdit:focus { border-color: #5a5a5a; }
+QPushButton#dashed { background: transparent; border: 1px dashed $outline; border-radius: 2px;
+           color: $text-2; padding: 6px 12px; font-family: $display; font-size: $fs_ghost;
+           letter-spacing: $ls1; }
+QPushButton#dashed:hover { border-color: $text; color: $text; }
+QPushButton#dashed:focus { border: 2px dashed $text; padding: 5px 11px; }
+QPushButton#dashed:disabled { color: #4a4a4a; border-color: #222222; }
+QPushButton#thumbx { background: #000000; border: 1px solid $outline; border-radius: 0px;
+           color: $text; font-family: $inter; font-size: 10px; padding: 0px; }
+QPushButton#thumbx:hover { border-color: $text; }
+
+/* tray menu: compact */
+QMenu { background: #000000; border: 1px solid #333333; border-radius: 2px; padding: 3px 0px;
+           color: $text; font-family: $body; font-size: 12px; }
+QMenu::item { padding: 5px 18px 5px 22px; background: transparent; }
+QMenu::item:selected { background: #1c1c1c; }
+QMenu::separator { height: 1px; background: #262626; margin: 3px 0px; }
+QWidget#traysolo { background: #B3B3B3; }
+QWidget#traysolo:hover { background: #C8C8C8; }
+QLabel#traysolotext { background: transparent; color: #0A0A0A; font-family: $display;
+           font-size: 15px; letter-spacing: $ls1; }
+QLabel#traykey { background: transparent; color: #0A0A0A; font-family: $inter; font-size: 11px; font-weight: 600; }
+QLabel#trayhead { background: transparent; color: $text-2; font-size: 11px; }
+
+QPushButton#arrow:disabled { color: #3a3a3a; border-color: #1c1c1c; }
+QLabel#selval:disabled { color: #4a4a4a; }
+
+QPushButton#seg { background: #0E0E0E; border: 1px solid $arrow-border; border-radius: 2px;
+           color: $text-3; font-family: $display; font-size: $fs_tab; letter-spacing: $ls1; }
+QPushButton#seg:hover { color: $text; border-color: #555555; }
+QPushButton#seg:checked { background: #1A1A1A; color: $text; border: 1px solid $text;
+           border-bottom: 3px solid $red-brush; }
+QPushButton#seg:focus { border: 2px solid $text; }
+QPushButton#seg:disabled { color: #4a4a4a; }
+QPushButton#seg:checked:disabled { color: $text-2; border-color: #555555; }
+
+QCheckBox { color: $text-2; spacing: 8px; font-size: 12px; background: transparent; }
+QCheckBox::indicator { width: 14px; height: 14px; border: 1px solid $outline; border-radius: 2px; background: #111111; }
+QCheckBox::indicator:hover { border-color: $text; }
+QCheckBox::indicator:checked { background: $red; border-color: $red-border; }
